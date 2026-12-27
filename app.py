@@ -574,7 +574,7 @@ def run_stage2(excel_path, year_label, docs=None,
 
             result = extract_from_ocr(content)
             if result.get("error"):
-                _log(f"  ⚠ LLM-Fehler: {result['error']}")
+                _log(f"  ⚠ {result['error']}")
 
             ocr_results[doc_id] = {
                 "absender": None if has_correspondent else result.get("absender"),

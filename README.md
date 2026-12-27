@@ -72,6 +72,19 @@ OCR-Vorschlagswerte (Absender, Betrag) sind **gelb hinterlegt** und mit Kommenta
 
 Die OCR-Analyse füllt nur leere Felder. Bereits ausgefüllte Belege werden übersprungen, auch gelbe Werte bleiben erhalten. Für einen neuen Vorschlag die Zelle leeren und die Analyse erneut starten.
 
+Ein Betrag wird nur übernommen, wenn er wörtlich im OCR-Text steht und das Dokument als Rechnung erkannt wurde. Sonst bleibt das Feld leer und der Grund steht im Log. Eingetragen wird der volle Bruttobetrag, also vor Skonto und vor Abzug von Anzahlungen.
+
+#### Modellwahl
+
+Empfohlen ist `qwen3.5:9b` auf einer GPU mit rund 6 GB freiem VRAM. Test mit 26 synthetischen Belegen, echte Scans können abweichen:
+
+| Modell | Richtig | Falscher Betrag | Feld leer gelassen |
+|--------|---------|-----------------|--------------------|
+| `qwen3.5:9b-q4_K_M` | 23 | 0 | 3 |
+| `qwen2.5:3b` (Standard) | 18 | 5 | 3 |
+
+`OLLAMA_MODEL` muss genau so geschrieben sein wie in `ollama list`.
+
 ---
 
 ## Schnellstart (docker run)
