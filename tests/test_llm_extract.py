@@ -68,7 +68,14 @@ class TestExtract:
         assert result["betrag"] is None and "Nicht als Rechnung" in result["error"]
 
     @pytest.mark.parametrize("text,expected", [
-        ("Honorarnote\nHonorar 650,00", 650.0), ("Gutschrift\nBetrag -650,00", -650.0)])
+        ("Honorarnote\nHonorar 650,00", 650.0), ("Gutschrift\nBetrag -650,00", -650.0),
+        # Gedrucktes Minus zählt auch ohne Stichwort
+        ("Korrekturrechnung\nRechnungsbetrag -650,00 EUR", -650.0),
+        ("Korrekturrechnung\nBetrag EUR -650,00", -650.0), ("Betrag -€ 650,00", -650.0),
+        ("Betrag 650,00- EUR", -650.0),
+        # Zahlung, Gedankenstrich und "650,-" sind kein negativer Rechnungsbetrag
+        ("Brutto 650,00\nBereits bezahlt -650,00", 650.0),
+        ("Honorar - 650,00", 650.0), ("Honorar 650,- EUR", 650.0)])
     def test_negative_only_for_credit_notes(self, ollama, text, expected):
         ollama(betrag=-650)
         assert extract_from_ocr(text)["betrag"] == expected
@@ -90,6 +97,11 @@ class TestAmountInText:
         (-240.0, "Gutschrift -240,00"), (650.0, "650,- EUR"), (650.0, "Honorar 650 EUR"),
         (87.43, "Summe 87, 43"), (0.99, "0,99"), (1234567.89, "1.234.567,89"),
         (57.9, "Gesamt 57,90."),
+        (1234.5, "1\u00a0234,50"), (1234567.89, "1 234 567,89"), (1234.5, "2 1 234,50"),
+        # Zahl davor gehört erkennbar nicht zum Betrag
+        (234.5, "Pos 1  234,50"), (234.5, "1\n234,50"), (234.5, "2026 234,50"),
+        (234.5, "15,20 234,50"), (234.5, "01.03.2026 234,50"),
+        (234.5, "Pos 1 234,50\nGesamt 234,50"), (650.0, "650,00 123"),
     ])
     def test_found(self, amount, text):
         assert _amount_in_text(amount, text)
@@ -97,6 +109,8 @@ class TestAmountInText:
     @pytest.mark.parametrize("amount,text", [
         (380.0, "1.380,00"), (138.0, "1380,00"), (15.0, "15,20"), (15.2, "15,25"),
         (87.43, "187,43"), (16.58, "Summe 15,20 MwSt 1,38"), (100.0, ""),
+        (234.5, "EUR 1 234,50"), (1.0, "EUR 1 234,50"), (234.5, "EUR 1\u00a0234,50"),
+        (567.89, "1 234 567,89"), (1234.0, "1 234 567,89"), (1234.5, "1\n234,50"),
     ])
     def test_not_found(self, amount, text):
         assert not _amount_in_text(amount, text)

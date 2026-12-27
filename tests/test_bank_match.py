@@ -692,3 +692,109 @@ class TestExcelBankUpdate:
         cols_after = [(c.id, c.name) for c in t1b.tableColumns]
         # Bestehende tableColumn-Namen unverändert (kein \\n→space Rewrite der ganzen Tabelle)
         assert cols_after[:len(cols_before)] == cols_before
+
+
+class TestCodexFindings:
+    """Codex-Hinweise zu PR 35 und 36."""
+
+    @staticmethod
+    def _bank(row_id, day):
+        from datetime import date
+        return {"row_id": row_id, "date": date(2025, 3, day), "amount": -100.0,
+                "partner": "Muster GmbH", "text": "Rechnung", "selected": True}
+
+    @staticmethod
+    def _invoice(row, day):
+        from datetime import date
+        return {"row": row, "absender": "Muster GmbH", "beschreibung": "",
+                "betrag": 100.0, "re_dat": date(2025, 3, day)}
+
+    def test_assigned_rows_leave_ambiguous_candidates(self):
+        result = match_invoices_to_bank(
+            [self._invoice(5, 1), self._invoice(6, 10)],
+            [self._bank("A", 5), self._bank("B", 20)])
+        assert result["used_bank_ids"] == {"B"}
+        assert [c["bank_row_id"] for c in result["ambiguous"][0]["candidates"]] == ["A"]
+
+    def test_ambiguous_without_free_candidate_is_not_found(self):
+        # Zeile 6 nimmt B, danach bleibt für Zeile 7 nur A, für Zeile 5 nichts
+        result = match_invoices_to_bank(
+            [self._invoice(5, 1), self._invoice(6, 10), self._invoice(7, 2)],
+            [self._bank("A", 5), self._bank("B", 20)])
+        assert result["used_bank_ids"] == {"A", "B"}
+        assert result["ambiguous"] == []
+        assert [u["row"] for u in result["unmatched"]] == [5]
+        assert result["stats"]["nicht_gefunden"] == 1
+
+    @staticmethod
+    def _workbook(path, extra_headers=()):
+        docs = [{"id": i, "title": f"R{i}", "created": "2025-03-10",
+                 "archive_serial_number": None, "correspondent_name": "ACME"}
+                for i in (1, 2)]
+        create_excel(docs, {}, path, "2025")
+        wb = openpyxl.load_workbook(path)
+        ws = wb["Rechnungsaufstellung"]
+        end = range_boundaries(ws.tables["Tabelle1"].ref)[2]
+        for i, header in enumerate(extra_headers, end + 1):
+            ws.cell(row=4, column=i).value = header
+        return wb, ws, end
+
+    @pytest.mark.parametrize("headers,grows", [
+        (("Buchungstext", "Match-Status"), True),
+        (("Notiz", "Buchungstext", "Match-Status"), True),
+        ((None, "Buchungstext", "Match-Status"), False),
+        ((2025, "Buchungstext", "Match-Status"), False),
+        (("Notiz", "Notiz", "Buchungstext", "Match-Status"), False),
+    ])
+    def test_existing_match_columns_join_table(self, tmp_path, headers, grows):
+        path = str(tmp_path / "alt.xlsx")
+        wb, _ws, end = self._workbook(path, headers)
+        wb.save(path)
+        update_excel_with_bank_matches(path, {"unmatched": [{"row": 5}]})
+        tbl = openpyxl.load_workbook(path)["Rechnungsaufstellung"].tables["Tabelle1"]
+        assert range_boundaries(tbl.ref)[2] == end + (len(headers) if grows else 0)
+        assert len(tbl.tableColumns) == range_boundaries(tbl.ref)[2]
+        assert tbl.autoFilter.ref == tbl.ref
+
+    def test_stale_table_column_count_is_repaired(self, tmp_path):
+        path = str(tmp_path / "alt.xlsx")
+        wb, ws, end = self._workbook(path, ("Buchungstext", "Match-Status"))
+        tbl = ws.tables["Tabelle1"]
+        assert len(tbl.tableColumns) == end
+        tbl.ref = tbl.ref.replace(
+            openpyxl.utils.get_column_letter(end), openpyxl.utils.get_column_letter(end + 2))
+        wb.save(path)
+        update_excel_with_bank_matches(path, {"unmatched": [{"row": 5}]})
+        tbl = openpyxl.load_workbook(path)["Rechnungsaufstellung"].tables["Tabelle1"]
+        assert [c.name for c in tbl.tableColumns][-2:] == ["Buchungstext", "Match-Status"]
+
+    def test_stb_export_accepts_numeric_header(self, tmp_path):
+        path = str(tmp_path / "zahl.xlsx")
+        wb, _ws, _end = self._workbook(path, (2025,))
+        wb.save(path)
+        assert prepare_stb_export(path)["status_column_hidden"] is False
+
+    @pytest.mark.parametrize("target,cleared", [
+        ("status", True), ("color", True), ("other", False)])
+    def test_stb_export_clears_match_filters_only(self, tmp_path, target, cleared):
+        from openpyxl.worksheet.filters import ColorFilter, FilterColumn, Filters
+
+        path = str(tmp_path / "filter.xlsx")
+        wb, _ws, end = self._workbook(path)
+        wb.save(path)
+        update_excel_with_bank_matches(path, {"unmatched": [{"row": 5}]})
+        wb = openpyxl.load_workbook(path)
+        ws = wb["Rechnungsaufstellung"]
+        column = {
+            "status": FilterColumn(colId=end + 1, filters=Filters(filter=["gefunden"])),
+            "color": FilterColumn(colId=2, colorFilter=ColorFilter(dxfId=0)),
+            "other": FilterColumn(colId=4, filters=Filters(filter=["ACME"])),
+        }[target]
+        ws.tables["Tabelle1"].autoFilter.filterColumn = [column]
+        ws.row_dimensions[6].hidden = True
+        wb.save(path)
+
+        prepare_stb_export(path)
+        ws = openpyxl.load_workbook(path)["Rechnungsaufstellung"]
+        assert bool(ws.tables["Tabelle1"].autoFilter.filterColumn) is not cleared
+        assert bool(ws.row_dimensions[6].hidden) is not cleared

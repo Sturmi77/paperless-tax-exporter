@@ -16,6 +16,14 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 
 ### Behoben
 - „Excel herunterladen“ lieferte nach jedem Lauf mit OCR einen 404
+- OCR-Betrag konnte in einer fremden Zeile landen, wenn ein Beleg erst nach dem Export eine ASN erhielt
+- Teile eines Betrags mit Leerzeichen als Tausendertrennung (`1 234,50`) galten als eigener Betrag. Ist unklar, ob die Ziffer davor dazugehört, bleibt das Feld leer
+- Gedrucktes Minus bleibt auch ohne Wörter wie „Gutschrift“ erhalten
+- „Zuordnung schreiben“ schreibt nur noch das in der Vorschau gezeigte Ergebnis. Sonst antwortet `/api/bank-csv/match` mit 409; `preview_token` aus der Vorschau ist beim Schreiben Pflicht
+- Mehrdeutige Treffer nennen keine Bankzeilen mehr, die schon einer anderen Rechnung zugeordnet sind
+- Vorhandene Match-Spalten direkt neben der Rechnungstabelle werden in die Tabelle aufgenommen
+- STB-Export hebt Filter auf Match-Status und Match-Farben auf, sodass keine Rechnungen ausgeblendet bleiben
+- STB-Export brach bei Zahlen in der Kopfzeile ab
 - Modelle mit Thinking (z. B. `qwen3.5`) lieferten leere Antworten
 - OCR-Ergebnisse landeten bei Belegen mit ASN nicht oder in der Zeile eines fremden Belegs
 - Manuell korrigierte Werte in gelben Zellen wurden beim nächsten OCR-Lauf überschrieben

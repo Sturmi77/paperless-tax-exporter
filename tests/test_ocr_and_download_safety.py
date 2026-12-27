@@ -75,6 +75,27 @@ class TestOcrRowMapping:
                               documents=[_doc(10, "A", asn=500)])
         assert _amounts(xlsx) == {"A": 1.0}
 
+    @pytest.mark.parametrize("both", [False, True])
+    def test_new_asn_equals_foreign_id_with_same_date(self, xlsx, both):
+        """Codex zu PR 37: Datum unter der neuen ASN schlug die eigene Zeile."""
+        create_excel([_doc(10, "A"), _doc(500, "B")], {}, xlsx, "2025")
+        docs = [_doc(10, "A", asn=500)] + ([_doc(500, "B")] if both else [])
+        update_excel_with_ocr(xlsx, {10: {"betrag": 1.0}, 500: {"betrag": 2.0}},
+                              None, "2025", documents=docs)
+        assert _amounts(xlsx) == {"A": 1.0, "B": 2.0 if both else None}
+
+    def test_same_title_under_asn_and_id(self, xlsx):
+        """Gleicher Titel unter beiden Nummern: Datum entscheidet, sonst niemand."""
+        create_excel([_doc(10, "R", "2025-01-01"), _doc(500, "R", "2025-02-02")],
+                     {}, xlsx, "2025")
+        ws = openpyxl.load_workbook(xlsx).active
+        own = next(r for r in (5, 6) if str(ws.cell(r, 1).value) == "10")
+        doc = _doc(10, "R", "2025-01-01", asn=500)
+        update_excel_with_ocr(xlsx, {10: {"betrag": 1.0}}, None, "2025", documents=[doc])
+        ws = openpyxl.load_workbook(xlsx).active
+        assert ws.cell(own, 8).value == 1.0
+        assert ws.cell(11 - own, 8).value is None
+
     def test_edited_title_still_matches_by_date_or_file(self, xlsx):
         docs = [_doc(10, "A", "2025-01-01"), _doc(11, "B", "2025-01-02")]
         create_excel(docs, {11: "00011_B.pdf"}, xlsx, "2025")

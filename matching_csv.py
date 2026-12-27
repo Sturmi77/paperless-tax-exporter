@@ -126,6 +126,7 @@ def match_invoices_to_bank(
     used_bank_ids = set()
 
     matches = []
+    undecided = []
     ambiguous = []
     unmatched = []
     no_amount = []
@@ -157,18 +158,25 @@ def match_invoices_to_bank(
 
         # Volle Härte: ≥2 treffende Kandidaten → immer mehrdeutig (kein Gap-Override)
         if len(scored) >= 2:
-            ambiguous.append({
-                **inv,
-                "status": STATUS_AMBIGUOUS,
-                "candidates": [
-                    _candidate_payload(inv, b, sc) for sc, b in scored[:5]
-                ],
-            })
+            undecided.append((inv, scored))
             continue
 
         best_score, best = scored[0]
         used_bank_ids.add(best["row_id"])
         matches.append(_result(inv, best, STATUS_FOUND, best_score))
+
+    # Erst jetzt steht fest, welche Bankzeilen vergeben sind (1:1-Lock).
+    # Bleibt ein Kandidat übrig, entscheidet weiterhin der Mensch.
+    for inv, scored in undecided:
+        free = [(sc, b) for sc, b in scored if b["row_id"] not in used_bank_ids]
+        if free:
+            ambiguous.append({
+                **inv,
+                "status": STATUS_AMBIGUOUS,
+                "candidates": [_candidate_payload(inv, b, sc) for sc, b in free[:5]],
+            })
+        else:
+            unmatched.append({**inv, "status": STATUS_NOT_FOUND})
 
     return {
         "matches": matches,

@@ -166,14 +166,31 @@ class TestResolvePaths:
         assert d["stats"]["beleg_auto"] == 1
         assert d["missing_beleg_nr"][0]["proposed_beleg_nr"] == 8
 
-        applied = client.post(
-            "/api/bank-csv/match",
-            json={
-                "excel_rel_path": "2025/ohne_beleg.xlsx",
-                "csv_rel_path": "konto.csv",
-                "dry_run": False,
-            },
-        )
+        apply_request = {
+            "excel_rel_path": "2025/ohne_beleg.xlsx",
+            "csv_rel_path": "konto.csv",
+            "dry_run": False,
+        }
+        # Ohne Vorschau oder nach geänderter CSV/Excel wird nichts geschrieben
+        before = excel.read_bytes()
+        res = client.post("/api/bank-csv/match", json=apply_request)
+        assert res.status_code == 409
+        apply_request["preview_token"] = d["preview_token"]
+        original_csv = csv_path.read_text(encoding="utf-8")
+        csv_path.write_text(original_csv.splitlines()[0] + "\n", encoding="utf-8")
+        res = client.post("/api/bank-csv/match", json=apply_request)
+        assert res.status_code == 409 and "Vorschau" in res.get_json()["error"]
+        csv_path.write_text(original_csv, encoding="utf-8")
+        assert excel.read_bytes() == before
+
+        wb = openpyxl.load_workbook(str(excel))
+        wb["Rechnungsaufstellung"].cell(row=5, column=8).value = 43.50
+        wb.save(str(excel))
+        res = client.post("/api/bank-csv/match", json=apply_request)
+        assert res.status_code == 409
+        excel.write_bytes(before)
+
+        applied = client.post("/api/bank-csv/match", json=apply_request)
         assert applied.status_code == 200, applied.data
         body = json.loads(applied.data)
         assert body["beleg_assigned"] == 1
