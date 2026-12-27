@@ -15,6 +15,7 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 - `OLLAMA_MODEL` muss exakt einem installierten Modell entsprechen, bisher genügte der gleiche Namensanfang
 
 ### Behoben
+- „Excel herunterladen“ lieferte nach jedem Lauf mit OCR einen 404
 - Modelle mit Thinking (z. B. `qwen3.5`) lieferten leere Antworten
 - OCR-Ergebnisse landeten bei Belegen mit ASN nicht oder in der Zeile eines fremden Belegs
 - Manuell korrigierte Werte in gelben Zellen wurden beim nächsten OCR-Lauf überschrieben
