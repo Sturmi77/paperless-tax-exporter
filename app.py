@@ -131,13 +131,13 @@ def _validate_year_label(value) -> str:
     return label
 
 
-def _job_status_reset(stage):
-    """Job-Status für neuen Lauf initialisieren."""
+def _job_status_reset(stage, excel_path=None):
+    """Job-Status für neuen Lauf initialisieren. excel_path: bereits vorhandene Datei."""
     is_stage2 = (stage == "stage2")
     with job_lock:
         job_status.update({
             "log": [], "done": False, "error": None, "cancelled": False,
-            "excel_path": None, "doc_count": 0, "stage": stage,
+            "excel_path": excel_path, "doc_count": 0, "stage": stage,
             "s0_current": 0, "s0_total": 0, "s0_current_title": "",
             "s0_start_time": None, "s0_last_doc_time": None,
             "s1_current": 0, "s1_total": 0, "s1_current_title": "",
@@ -501,7 +501,7 @@ def run_stage2(excel_path, year_label, docs=None,
     """Issue #2: cancel_event wird nach jedem Dokument geprüft."""
     global job_status
     try:
-        _job_status_reset("stage2")
+        _job_status_reset("stage2", excel_path)
 
         ok, msg = check_ollama_available()
         if not ok:
@@ -750,8 +750,6 @@ def api_start():
             return jsonify({
                 "error": "Excel nicht gefunden. Bitte zuerst Stufe 1 ausführen."
             }), 400
-        with job_lock:
-            job_status["excel_path"] = excel_path
         thread = threading.Thread(
             target=run_stage2,
             args=(excel_path, year_label, None, date_from, date_to, tag_ids, date_field),
