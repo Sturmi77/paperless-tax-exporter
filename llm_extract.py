@@ -33,18 +33,19 @@ OCR-Text:
 {text}"""
 
 
-def _extract_relevant_text(content: str, max_chars: int = 1000) -> str:
+def _extract_relevant_text(content: str, head_chars: int = 1500,
+                           tail_chars: int = 2500) -> str:
     """
     Sendet nur den relevanten Teil des OCR-Textes ans LLM.
-    Rechnungssummen und Absender stehen meist am Anfang und Ende.
+    Der Absender steht meist am Anfang, die Rechnungssumme am Ende. Beide Teile
+    haben ein eigenes Limit, damit ein langer Anfang die Summe nicht verdrängt.
     """
     if not content:
         return ""
-    lines = [l.strip() for l in content.splitlines() if l.strip()]
-    # Erste 30 + letzte 30 Zeilen (Briefkopf + Summenbereich)
-    relevant = lines[:30] + (["..."] if len(lines) > 60 else []) + lines[-30:]
-    text = "\n".join(relevant)
-    return text[:max_chars]
+    text = "\n".join(l.strip() for l in content.splitlines() if l.strip())
+    if len(text) <= head_chars + tail_chars:
+        return text
+    return f"{text[:head_chars]}\n...\n{text[-tail_chars:]}"
 
 
 def extract_from_ocr(content: str, timeout: int = 600) -> dict:
@@ -76,7 +77,7 @@ def extract_from_ocr(content: str, timeout: int = 600) -> dict:
                 "options": {
                     "temperature": 0.0,   # deterministisch
                     "num_predict": 150,   # kurze Antwort reicht
-                    "num_ctx": 1024,      # kleiner Context = schneller
+                    "num_ctx": 4096,      # Platz für ~4000 Zeichen OCR + Prompt
                 }
             },
             timeout=timeout,

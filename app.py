@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
-                         append_to_excel, get_existing_doc_ids, \
+                         append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
@@ -52,7 +52,7 @@ ALLOWED_PAPERLESS_METHODS = {"GET"}
 def _assert_output_path(path: str):
     real_output = os.path.realpath(OUTPUT_DIR)
     real_path   = os.path.realpath(path)
-    if not real_path.startswith(real_output):
+    if real_path != real_output and not real_path.startswith(real_output.rstrip(os.sep) + os.sep):
         raise PermissionError(
             f"Schreibzugriff außerhalb des erlaubten Pfads verweigert: {path}"
         )
@@ -121,6 +121,14 @@ def _validate_subfolder(name: str) -> str:
             "Nur Buchstaben, Zahlen, _ und - erlaubt (max. 50 Zeichen)."
         )
     return name
+
+
+def _validate_year_label(value) -> str:
+    """Jahres-Ordner: gleiche Allowlist wie Unterordner, aber nicht leer."""
+    label = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,50}", label):
+        raise ValueError("Ungültiges Jahr.")
+    return label
 
 
 def _job_status_reset(stage):
@@ -258,6 +266,14 @@ def enrich_documents_with_correspondents(documents, correspondents):
     return documents
 
 
+def enrich_documents_with_types(documents):
+    """Ergänzt den Namen des Dokumenttyps (Spalte „Kennzahl“)."""
+    names = {t["id"]: t["name"] for t in get_all_document_types()}
+    for doc in documents:
+        doc["document_type_name"] = names.get(doc.get("document_type"))
+    return documents
+
+
 # ── Stufe 0: Nur Excel (Issue #1) ─────────────────────────────────────
 def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="created",
                document_type_ids=None, subfolder: str = "", append_mode: bool = False):
@@ -293,6 +309,7 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
         _log("Lade Dokumentenliste…")
         docs = get_documents(date_from, date_to, tag_ids, date_field, document_type_ids)
         docs = enrich_documents_with_correspondents(docs, correspondents)
+        docs = enrich_documents_with_types(docs)
         _log(f"{len(docs)} Dokumente gefunden.")
 
         if not docs:
@@ -392,6 +409,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
         _log("Lade Dokumentenliste…")
         docs = get_documents(date_from, date_to, tag_ids, date_field, document_type_ids)
         docs = enrich_documents_with_correspondents(docs, correspondents)
+        docs = enrich_documents_with_types(docs)
         _log(f"{len(docs)} Dokumente gefunden.")
 
         if not docs:
@@ -513,6 +531,15 @@ def run_stage2(excel_path, year_label, docs=None,
                                        "cancelled": True, "cancellable": False})
                 return
 
+        # Nur Belege mit offenen Feldern ans LLM schicken (Nachtrag: nur neue)
+        docs, complete, unmatched = get_docs_needing_ocr(excel_path, docs)
+        if complete:
+            _log(f"{len(complete)} Belege bereits ausgefüllt – übersprungen.")
+        if unmatched:
+            _log(f"⚠ {len(unmatched)} Belege keiner Excel-Zeile eindeutig zugeordnet – übersprungen:")
+            for doc in unmatched:
+                _log(f"  {doc.get('title') or doc.get('id')}")
+
         with job_lock:
             job_status["ocr_total"]      = len(docs)
             job_status["ocr_start_time"] = _time.monotonic()
@@ -561,7 +588,7 @@ def run_stage2(excel_path, year_label, docs=None,
         # Auch bei Abbruch: bisherige Ergebnisse sichern
         _log("Schreibe OCR-Ergebnisse ins Excel…")
         updated   = update_excel_with_ocr(excel_path, ocr_results, WINDOWS_UNC_PATH, year_label,
-                                          subfolder=subfolder)
+                                          subfolder=subfolder, documents=docs)
         cancelled = cancel_event.is_set()
         suffix    = " (abgebrochen)" if cancelled else ""
         _log(f"✓ Stufe 2 abgeschlossen. {updated} Felder aktualisiert.{suffix}")
@@ -605,18 +632,19 @@ def api_status():
     with job_lock:
         s = dict(job_status)
 
-    # Issue #19: ETA für alle Stages über gemeinsame Hilfsfunktion
+    # Issue #19: ETA für alle Stages über gemeinsame Hilfsfunktion.
+    # *_current ist das laufende Dokument, abgeschlossen ist also eines weniger.
     s0_avg, s0_eta = _calc_eta(
         s.get("s0_start_time"), s.get("s0_last_doc_time"),
-        s.get("s0_current", 0), s.get("s0_total", 0),
+        max(s.get("s0_current", 0) - 1, 0), s.get("s0_total", 0),
     )
     s1_avg, s1_eta = _calc_eta(
         s.get("s1_start_time"), s.get("s1_last_doc_time"),
-        s.get("s1_current", 0), s.get("s1_total", 0),
+        max(s.get("s1_current", 0) - 1, 0), s.get("s1_total", 0),
     )
     ocr_avg, ocr_eta = _calc_eta(
         s.get("ocr_start_time"), s.get("ocr_last_doc_time"),
-        s.get("ocr_current", 0), s.get("ocr_total", 0),
+        max(s.get("ocr_current", 0) - 1, 0), s.get("ocr_total", 0),
     )
 
     s["s0_avg_sec_per_doc"] = s0_avg
@@ -654,6 +682,10 @@ def api_check_exists():
     year = request.args.get("year", "")
     if not year:
         return jsonify({"error": "Parameter 'year' fehlt."}), 400
+    try:
+        year = _validate_year_label(year)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
 
     export_folder  = os.path.join(OUTPUT_DIR, year)
     excel_path     = os.path.join(export_folder, f"Rechnungsaufstellung_{year}.xlsx")
@@ -691,6 +723,7 @@ def api_start():
     subfolder_raw       = data.get("subfolder", "") or ""              # Issue #9
     try:
         subfolder = _validate_subfolder(subfolder_raw)
+        year_label = _validate_year_label(year_label)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 

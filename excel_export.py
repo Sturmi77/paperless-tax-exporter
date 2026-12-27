@@ -100,6 +100,11 @@ def _get_invoice_sheet(wb):
     )
 
 
+def _doc_type_label(doc: dict) -> str:
+    """Name des Dokumenttyps; ID nur als Notlösung, ohne Typ leer (nie „None“)."""
+    return str(doc.get("document_type_name") or doc.get("document_type") or "")
+
+
 def _header_cell(ws, row, col, value, align="center"):
     cell = ws.cell(row=row, column=col, value=value)
     cell.font      = Font(bold=True, color=COLOR_HEADER_FONT, size=10)
@@ -283,8 +288,7 @@ def create_excel(documents, pdf_map, output_path, year_label,
         _data_cell(ws, row, 6, doc.get("title", ""), align="left")
 
         # G: Kennzahl (Dokumenttyp)
-        doc_type_name = (doc.get("document_type_name")
-                         or str(doc.get("document_type", "")) or "")
+        doc_type_name = _doc_type_label(doc)
         _data_cell(ws, row, 7, doc_type_name, align="left")
 
         # H: Rechnungssumme
@@ -363,27 +367,99 @@ def create_excel(documents, pdf_map, output_path, year_label,
     return output_path
 
 
-def _cell_fill_is(cell, hex6: str) -> bool:
-    """Vergleicht Zellenfarbe robust (mit/ohne Alpha-Prefix)."""
-    try:
-        fill = cell.fill
-        if not fill or not fill.fgColor:
-            return False
-        rgb = fill.fgColor.rgb
-        if rgb is None:
-            return False
-        return str(rgb).upper().endswith(str(hex6).upper())
-    except Exception:
-        return False
+def _match_docs_to_rows(ws, documents) -> dict:
+    """
+    Ordnet Paperless-Dokumente ihren Excel-Zeilen zu: {doc_id: Zeile}.
+
+    Spalte A enthält die ASN oder – ohne ASN – die Dokument-ID. Beide
+    Nummernkreise überschneiden sich, die Nummer allein ist daher nicht
+    eindeutig. Zusätzlich muss der Titel (F), der PDF-Name (J) oder das
+    Datum (B) passen. Im Zweifel wird nicht zugeordnet.
+    """
+    from pdf_export import _make_pdf_filename
+
+    rows_by_key = {}
+    for row in range(5, ws.max_row + 1):
+        value = ws.cell(row=row, column=1).value
+        if value is not None:
+            rows_by_key.setdefault(str(value).strip(), []).append(row)
+
+    strong, weak = {}, {}
+    for doc in documents:
+        doc_id = doc.get("id")
+        asn = doc.get("archive_serial_number")
+        primary = str(asn or doc_id)
+        # Die ASN kann erst nach dem Export vergeben worden sein → auch ID prüfen
+        keys = [primary] if primary == str(doc_id) else [primary, str(doc_id)]
+        title = str(doc.get("title") or "").strip()
+        filename = _make_pdf_filename(doc)
+        created = _parse_excel_date(doc.get("created"))
+
+        for key in keys:
+            by_content, by_date = [], []
+            for row in rows_by_key.get(key, []):
+                same_title = title and str(ws.cell(row=row, column=6).value or "").strip() == title
+                same_file = filename in str(ws.cell(row=row, column=10).value or "")
+                if same_title or same_file:
+                    by_content.append(row)
+                elif (key == primary and created
+                      and _parse_excel_date(ws.cell(row=row, column=2).value) == created):
+                    by_date.append(row)
+            if len(by_content) == 1:
+                strong[doc_id] = by_content[0]
+            elif not by_content and len(by_date) == 1:
+                weak[doc_id] = by_date[0]
+            if by_content or by_date:
+                break
+
+    # Jede Zeile gehört höchstens einem Dokument; Titel/Datei schlägt Datum.
+    result = {}
+    taken = set()
+    for matches in (strong, weak):
+        claims = {}
+        for doc_id, row in matches.items():
+            claims.setdefault(row, []).append(doc_id)
+        for row, doc_ids in claims.items():
+            if row not in taken and len(doc_ids) == 1:
+                result[doc_ids[0]] = row
+        taken.update(claims)
+    return result
+
+
+def get_docs_needing_ocr(excel_path, documents) -> tuple:
+    """
+    Teilt Dokumente für Stufe 2 auf. Rückgabe: (offen, fertig, nicht_zugeordnet).
+
+    offen: Absender (E) oder Rechnungssumme (H) ist leer.
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    rows = _match_docs_to_rows(ws, documents)
+    pending, complete, unmatched = [], [], []
+    for doc in documents:
+        row = rows.get(doc.get("id"))
+        if row is None:
+            unmatched.append(doc)
+        elif (_cell_is_empty(ws.cell(row=row, column=8))
+              or (not doc.get("correspondent_name")
+                  and _cell_is_empty(ws.cell(row=row, column=5)))):
+            pending.append(doc)
+        else:
+            complete.append(doc)
+    wb.close()
+    return pending, complete, unmatched
 
 
 def update_excel_with_ocr(excel_path, ocr_results, unc_base, year_label,
-                          subfolder: str = ""):
+                          subfolder: str = "", *, documents):
     """
     Stufe 2: Öffnet bestehendes Excel und trägt OCR-Ergebnisse ein.
-    Überschreibt nur leere oder bereits gelbe Felder (schützt manuelle Einträge).
+    Schreibt nur in leere Felder. Auch gelbe Felder bleiben erhalten, da ein
+    dort korrigierter Wert nicht von einem Vorschlag unterscheidbar ist.
+    Für einen neuen Vorschlag die Zelle vorher leeren.
 
     ocr_results: {doc_id: {"absender": str|None, "betrag": float|None}}
+    documents:   Paperless-Dokumente zu den Ergebnissen (für die Zeilenzuordnung)
     subfolder:   optionaler Unterordner unterhalb des Jahres-Ordners (default="")
     """
     if not os.path.exists(excel_path):
@@ -393,36 +469,22 @@ def update_excel_with_ocr(excel_path, ocr_results, unc_base, year_label,
     ws = _get_invoice_sheet(wb)
 
     YELLOW_FILL = PatternFill("solid", fgColor=COLOR_OCR_BG)
-    EMPTY_FILL  = PatternFill("solid", fgColor=COLOR_EMPTY_BG)
-    NONE_FILL   = PatternFill(fill_type=None)
 
     updated = 0
 
-    # Daten starten ab Zeile 5 – Spalte A = Beleg-Nr. (nutzen wir als Key)
-    # Wir brauchen eine Zuordnung Beleg-Nr./ID → Zeile
-    # Da doc_id in Spalte A steht (ASN oder ID), iterieren wir
-
-    # Baue Mapping: Wert in Spalte A → Zeile
-    row_map = {}
-    for row in ws.iter_rows(min_row=5):
-        cell_a = row[0]
-        if cell_a.value is not None:
-            row_map[str(cell_a.value)] = cell_a.row
+    row_map = _match_docs_to_rows(ws, documents)
 
     for doc_id, data in ocr_results.items():
-        # doc_id könnte ASN oder numerische ID sein – probiere beide
-        row_num = row_map.get(str(doc_id))
+        row_num = row_map.get(doc_id)
         if row_num is None:
             continue
 
         absender = data.get("absender")
         betrag   = data.get("betrag")
 
-        # Spalte E (Absender) – nur überschreiben wenn leer oder gelb
+        # Spalte E (Absender) – nur wenn leer
         cell_e = ws.cell(row=row_num, column=5)
-        e_is_empty = cell_e.value is None or cell_e.value == ""
-        e_is_ocr   = _cell_fill_is(cell_e, COLOR_OCR_BG)
-        if absender and (e_is_empty or e_is_ocr):
+        if absender and _cell_is_empty(cell_e):
             cell_e.value      = absender
             cell_e.fill       = YELLOW_FILL
             cell_e.font       = Font(size=10)
@@ -431,11 +493,9 @@ def update_excel_with_ocr(excel_path, ocr_results, unc_base, year_label,
             cell_e.comment    = _make_comment("OCR-Vorschlag – bitte prüfen!")
             updated += 1
 
-        # Spalte H (Rechnungssumme) – nur überschreiben wenn leer oder gelb
+        # Spalte H (Rechnungssumme) – nur wenn leer
         cell_h = ws.cell(row=row_num, column=8)
-        h_is_empty = cell_h.value is None or cell_h.value == ""
-        h_is_ocr   = _cell_fill_is(cell_h, COLOR_OCR_BG)
-        if betrag is not None and (h_is_empty or h_is_ocr):
+        if betrag is not None and _cell_is_empty(cell_h):
             cell_h.value         = betrag
             cell_h.fill          = YELLOW_FILL
             cell_h.font          = Font(size=10)
@@ -554,8 +614,7 @@ def append_to_excel(new_documents, pdf_map, excel_path, year_label,
         _data_cell(ws, row, 6, doc.get("title", ""), align="left")
 
         # G: Kennzahl
-        doc_type_name = (doc.get("document_type_name")
-                         or str(doc.get("document_type", "")) or "")
+        doc_type_name = _doc_type_label(doc)
         _data_cell(ws, row, 7, doc_type_name, align="left")
 
         # H: Rechnungssumme (leer – kann später per Stufe 2 befüllt werden)

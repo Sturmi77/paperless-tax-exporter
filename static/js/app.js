@@ -803,6 +803,11 @@ async function startExport(mode) {
   $("s0-progress").classList.add("hidden");
   $("s1-progress").classList.add("hidden");
   $("ocr-progress").classList.add("hidden");
+  // Zeiten des vorigen Laufs entfernen – neue kommen erst nach dem ersten Dokument
+  ["s0", "s1", "ocr"].forEach(p => {
+    $(`${p}-avg-time`).textContent = "";
+    $(`${p}-eta`).textContent = "";
+  });
   $("btn-cancel").classList.add("hidden");
 
   const titleEl = $("progress-title");
