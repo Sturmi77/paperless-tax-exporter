@@ -1,6 +1,7 @@
 import os
 import re
 import io
+import hashlib
 import json
 import requests
 import threading
@@ -1136,6 +1137,13 @@ def api_bank_csv_preview():
         return jsonify({"error": str(e)}), 400
 
 
+def _match_preview_token(result: dict, excel_rel: str) -> str:
+    """Fingerabdruck dessen, was „Zuordnung schreiben“ ins Excel eintragen würde."""
+    data = json.dumps([excel_rel, _serialize_match_result(result)],
+                      sort_keys=True, default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
 @app.route("/api/bank-csv/match", methods=["POST"])
 def api_bank_csv_match():
     """
@@ -1146,6 +1154,9 @@ def api_bank_csv_match():
 
     Zeilen ohne Beleg-Nr. werden gematcht. Beim Schreiben vergibt die App
     fortlaufende Nummern (max+1…) und markiert Spalte A gelb „bitte prüfen“.
+
+    Die Vorschau liefert preview_token. Schreiben verlangt ihn und antwortet mit
+    409, wenn CSV oder Excel inzwischen ein anderes Ergebnis ergeben.
     """
     if request.content_type and "multipart/form-data" in (request.content_type or ""):
         data = request.form.to_dict()
@@ -1176,6 +1187,13 @@ def api_bank_csv_match():
             result["stats"]["ohne_beleg_nr"] = len(missing_beleg)
             result["stats"]["beleg_auto"] = len(planned_beleg)
 
+        preview_token = _match_preview_token(result, excel_rel)
+        if not dry_run and data.get("preview_token") != preview_token:
+            return jsonify({"error": (
+                "Das Ergebnis weicht von der Vorschau ab oder es gab keine Vorschau. "
+                "Es wurde nichts geschrieben. Bitte die Vorschau erneut ausführen."
+            )}), 409
+
         excel_updated = 0
         beleg_assigned = 0
         if not dry_run:
@@ -1193,6 +1211,7 @@ def api_bank_csv_match():
 
         payload = _serialize_match_result(result)
         payload["dry_run"] = dry_run
+        payload["preview_token"] = preview_token
         payload["excel_path"] = excel_path
         payload["excel_rel_path"] = excel_rel
         payload["csv_rel_path"] = csv_rel

@@ -392,25 +392,34 @@ def _match_docs_to_rows(ws, documents) -> dict:
         # Die ASN kann erst nach dem Export vergeben worden sein → auch ID prüfen
         keys = [primary] if primary == str(doc_id) else [primary, str(doc_id)]
         title = str(doc.get("title") or "").strip()
-        filename = _make_pdf_filename(doc)
+        # Auch der Name aus der Zeit vor der ASN zählt. Der Vergleich ist exakt,
+        # denn "0500_A.pdf" steckt auch in "00500_A.pdf".
+        names = {_make_pdf_filename(doc),
+                 _make_pdf_filename({**doc, "archive_serial_number": None})}
+        file_re = re.compile(r"(?<!\d)(?:" + "|".join(map(re.escape, names)) + ")")
         created = _parse_excel_date(doc.get("created"))
 
+        # Erst beide Nummern prüfen, dann entscheiden: Unter der neuen ASN kann
+        # ein fremder Beleg mit gleichem Datum stehen.
+        by_content, by_date = {}, []
         for key in keys:
-            by_content, by_date = [], []
             for row in rows_by_key.get(key, []):
-                same_title = title and str(ws.cell(row=row, column=6).value or "").strip() == title
-                same_file = filename in str(ws.cell(row=row, column=10).value or "")
+                same_title = bool(title) and str(
+                    ws.cell(row=row, column=6).value or "").strip() == title
+                same_file = bool(file_re.search(
+                    str(ws.cell(row=row, column=10).value or "")))
+                same_date = created is not None and _parse_excel_date(
+                    ws.cell(row=row, column=2).value) == created
                 if same_title or same_file:
-                    by_content.append(row)
-                elif (key == primary and created
-                      and _parse_excel_date(ws.cell(row=row, column=2).value) == created):
-                    by_date.append(row)
-            if len(by_content) == 1:
-                strong[doc_id] = by_content[0]
-            elif not by_content and len(by_date) == 1:
-                weak[doc_id] = by_date[0]
-            if by_content or by_date:
-                break
+                    # PDF-Name (Nummer und Titel) vor Titel vor Datum
+                    by_content[row] = (same_file, same_title, same_date)
+                elif same_date:
+                    by_date.append((key, row))
+        best = [r for r, hits in by_content.items() if hits == max(by_content.values())]
+        if len(best) == 1:
+            strong[doc_id] = best[0]
+        elif not best and len(by_date) == 1 and by_date[0][0] == primary:
+            weak[doc_id] = by_date[0][1]
 
     # Jede Zeile gehört höchstens einem Dokument; Titel/Datei schlägt Datum.
     result = {}
@@ -778,8 +787,38 @@ def _ensure_bank_match_columns(ws) -> tuple:
     # Reines Sync bei jedem Schreiben zerstört strukturierte Formeln (#BEZUG!).
     if added:
         _expand_table_columns_only(ws, max(col_text, col_status))
+    elif tbl is not None:
+        _repair_match_columns_in_table(ws, tbl, max(col_text, col_status))
 
     return col_text, col_status
+
+
+def _repair_match_columns_in_table(ws, tbl, last_col: int) -> None:
+    """
+    Nimmt schon vorhandene Match-Spalten in die Tabelle auf, wenn sie direkt
+    rechts daneben stehen. Sonst trennt Sortieren sie von ihren Rechnungen.
+    Gleicht auch eine veraltete Spaltenliste an. Passt alles, bleibt die
+    Tabelle unangetastet (#BEZUG!-Schutz).
+    """
+    from openpyxl.utils import range_boundaries
+
+    try:
+        min_col, min_row, max_col, _max_row = range_boundaries(tbl.ref)
+    except Exception:
+        return
+    if last_col <= max_col:
+        if len(tbl.tableColumns or []) != max_col - min_col + 1:
+            _sync_table_columns_from_header(ws, tbl)
+        return
+    # Tabellenköpfe müssen Text und eindeutig sein, sonst repariert Excel die Datei
+    headers = [ws.cell(row=min_row, column=c).value for c in range(min_col, last_col + 1)]
+    new = headers[max_col - min_col + 1:]
+    if any(not isinstance(h, str) or not h.strip() for h in new):
+        return
+    names = [str(h).strip().lower() for h in headers]
+    if any(names.count(h.strip().lower()) > 1 for h in new):
+        return
+    _expand_table_columns_only(ws, last_col)
 
 
 def _is_formula_cell(cell) -> bool:
@@ -1400,6 +1439,35 @@ def update_excel_with_bank_matches(excel_path, match_result: dict) -> int:
     return updated
 
 
+def _clear_match_filters(ws, status_col, color_cols) -> None:
+    """
+    Hebt Filter auf, die sich auf die gleich geleerten Match-Angaben beziehen
+    (Match-Status oder Match-Farben), und blendet die Zeilen wieder ein.
+
+    Welcher Filter eine Zeile ausgeblendet hat, steht nicht in der Datei. Daher
+    fallen dann alle Filter dieses Bereichs weg. Andere Filter allein bleiben.
+    """
+    from openpyxl.utils import range_boundaries
+
+    tbl = _find_invoice_table(ws)
+    for auto_filter in (tbl.autoFilter if tbl is not None else None, ws.auto_filter):
+        if auto_filter is None or not auto_filter.ref:
+            continue
+        min_col, min_row, _max_col, max_row = range_boundaries(auto_filter.ref)
+        for fc in auto_filter.filterColumn:
+            col = min_col + fc.colId
+            by_status = col == status_col and any((
+                fc.filters, fc.customFilters, fc.dynamicFilter,
+                fc.colorFilter, fc.top10, fc.iconFilter))
+            if by_status or (fc.colorFilter and col in color_cols):
+                break
+        else:
+            continue
+        auto_filter.filterColumn = []
+        for row in range(min_row + 1, max_row + 1):
+            ws.row_dimensions[row].hidden = False
+
+
 def prepare_stb_export(excel_path) -> dict:
     """
     STB-Export-Modus (Issue #34): behält gefüllte Zahlungsdaten,
@@ -1413,7 +1481,7 @@ def prepare_stb_export(excel_path) -> dict:
     ws = _get_invoice_sheet(wb)
 
     headers = {
-        (ws.cell(row=4, column=c).value or "").strip(): c
+        str(ws.cell(row=4, column=c).value).strip(): c
         for c in range(1, ws.max_column + 1)
         if ws.cell(row=4, column=c).value
     }
@@ -1424,6 +1492,8 @@ def prepare_stb_export(excel_path) -> dict:
     cleared_status = 0
     cleared_text = 0
     cleared_beleg_auto = 0
+
+    _clear_match_filters(ws, col_status, {1, 3, col_text})
 
     for row in range(5, ws.max_row + 1):
         cell_a = ws.cell(row=row, column=1)

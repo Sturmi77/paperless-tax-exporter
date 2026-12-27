@@ -1092,6 +1092,7 @@ let bankCsvRelPath = null;
 let bankExcelRelPath = null;
 let bankDryRunOk = false;
 let bankLastPreviewStats = null;
+let bankPreviewToken = "";
 
 function setBankApplyEnabled(enabled) {
   const ba = $("btn-bank-apply");
@@ -1105,6 +1106,7 @@ function setBankApplyEnabled(enabled) {
 function invalidateBankDryRun() {
   bankDryRunOk = false;
   bankLastPreviewStats = null;
+  bankPreviewToken = "";
   setBankApplyEnabled(false);
 }
 
@@ -1360,11 +1362,13 @@ async function bankCsvMatch(dryRun) {
     }
     const ok = window.confirm(msg);
     if (!ok) return;
+    fd.set("preview_token", bankPreviewToken);
   }
   try {
     const res = await fetch("/api/bank-csv/match", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
+      if (res.status === 409) invalidateBankDryRun();
       bankMatchShowMsg(data.error || "Matching fehlgeschlagen", true);
       return;
     }
@@ -1375,6 +1379,7 @@ async function bankCsvMatch(dryRun) {
     if (dryRun) {
       bankDryRunOk = true;
       bankLastPreviewStats = data.stats || {};
+      bankPreviewToken = data.preview_token || "";
       setBankApplyEnabled(true);
       const autoN = (data.stats && (data.stats.beleg_auto || data.stats.ohne_beleg_nr)) || 0;
       const warn = autoN

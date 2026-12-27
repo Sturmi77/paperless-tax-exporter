@@ -48,6 +48,12 @@ _TOTAL_LINE_RE = re.compile(
 
 _CREDIT_RE = re.compile(r"gutschrift|storno|credit note|refund|erstattung", re.IGNORECASE)
 
+# "1 " oder "12.345 " direkt vor einer Dreiergruppe
+_THOUSANDS_BEFORE_RE = re.compile(r"(?<![\d.,'])\d{1,3}(?:[.,'\s]\d{3})*[^\S\r\n]$")
+
+# Minus direkt am Betrag oder an der Währung, nicht als Gedankenstrich ("Honorar - 650")
+_MINUS_BEFORE_RE = re.compile(r"(?:^|[\s(]|EUR|€)[-–−](?:(?:EUR|€)\s?)?$", re.IGNORECASE)
+
 
 def _extract_relevant_text(content: str, head_chars: int = 1500,
                            tail_chars: int = 2500, middle_chars: int = 1000) -> str:
@@ -69,19 +75,43 @@ def _extract_relevant_text(content: str, head_chars: int = 1500,
     return "\n...\n".join(part for part in parts if part)
 
 
-def _amount_in_text(amount: float, text: str) -> bool:
+def _find_amount(amount: float, text: str) -> list:
     """
-    Prüft, ob der Betrag im OCR-Text steht (1.234,50 / 1234.50 / 1 234,50 / 1.234,-).
-    So gelangen erfundene oder selbst berechnete Beträge nicht ins Excel.
+    Fundstellen des Betrags im OCR-Text (1.234,50 / 1234.50 / 1 234,50 / 1.234,-).
+
+    Leerzeichen können Tausender trennen: In "1 234,50" zählt weder 1 noch 234,50.
+    Das gilt auch, wenn die 1 eine Menge sein könnte – im Zweifel kein Treffer.
     """
     euros, cents = divmod(round(abs(amount) * 100), 100)
-    grouped = f"{euros:,}".replace(",", r"[.,'\s]?")
+    grouped = f"{euros:,}".replace(",", r"(?:[.,']|[^\S\r\n])?")
     if cents:
         decimals = rf"\s?[.,]\s?{cents:02d}" + ("?" if cents % 10 == 0 else "")
     else:
-        decimals = r"(?:\s?[.,]\s?(?:00?|[-–—]+))?"
+        decimals = r"(?:\s?[.,]\s?(?:00?|[-–—]+)|(?![^\S\r\n]\d{3}(?!\d)))"
     pattern = rf"(?<!\d)(?<!\d[.,']){grouped}{decimals}(?!\d|[.,]\d)"
-    return re.search(pattern, text) is not None
+    return [
+        m for m in re.finditer(pattern, text)
+        if not (re.match(r"\d{3}(?!\d)", m.group())
+                and _THOUSANDS_BEFORE_RE.search(text[max(0, m.start() - 20):m.start()]))
+    ]
+
+
+def _amount_in_text(amount: float, text: str) -> bool:
+    """So gelangen erfundene oder selbst berechnete Beträge nicht ins Excel."""
+    return bool(_find_amount(amount, text))
+
+
+def _printed_negative(amount: float, text: str) -> bool:
+    """
+    True, wenn der Betrag im Text ausschließlich mit Minus steht (-50,00 / 50,00-).
+    Steht er auch ohne Minus da, ist das Minus eher eine Zahlung oder Anzahlung.
+    """
+    found = _find_amount(amount, text)
+    return bool(found) and all(
+        _MINUS_BEFORE_RE.search(text[max(0, m.start() - 8):m.start()])
+        or re.match(r"[-–−](?![\w-])", text[m.end():])
+        for m in found
+    )
 
 
 def extract_from_ocr(content: str, timeout: int = 600) -> dict:
@@ -124,7 +154,8 @@ def extract_from_ocr(content: str, timeout: int = 600) -> dict:
         result["absender"] = parsed.get("absender") or None
         betrag = _normalize_amount(parsed.get("betrag"))
         # Kleine Modelle setzen gelegentlich grundlos ein Minus
-        if betrag is not None and betrag < 0 and not _CREDIT_RE.search(content):
+        if (betrag is not None and betrag < 0 and not _CREDIT_RE.search(content)
+                and not _printed_negative(betrag, content)):
             betrag = -betrag
 
         if not parsed.get("ist_rechnung"):
