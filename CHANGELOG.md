@@ -10,8 +10,12 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 ### Geändert
 - OCR-Analyse füllt nur noch leere Felder. Gelbe Werte werden nicht mehr erneuert, für einen neuen Vorschlag die Zelle leeren
 - Bereits ausgefüllte Belege werden nicht erneut an das LLM geschickt (z. B. beim Nachtrag)
+- LLM-Abfrage überarbeitet: JSON-Schema, genauere Regeln für Skonto, Anzahlung und Vormonatsbeträge, Summenzeilen aus dem Mittelteil langer Dokumente
+- Beträge werden nur übernommen, wenn sie im OCR-Text stehen und das Dokument eine Rechnung ist
+- `OLLAMA_MODEL` muss exakt einem installierten Modell entsprechen, bisher genügte der gleiche Namensanfang
 
 ### Behoben
+- Modelle mit Thinking (z. B. `qwen3.5`) lieferten leere Antworten
 - OCR-Ergebnisse landeten bei Belegen mit ASN nicht oder in der Zeile eines fremden Belegs
 - Manuell korrigierte Werte in gelben Zellen wurden beim nächsten OCR-Lauf überschrieben
 - Bei langen Rechnungen fehlte dem LLM der Summenbereich am Dokumentende
