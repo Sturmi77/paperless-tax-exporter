@@ -96,6 +96,26 @@ class TestOcrRowMapping:
         assert ws.cell(own, 8).value == 1.0
         assert ws.cell(11 - own, 8).value is None
 
+    def test_exact_file_beats_foreign_title_and_date(self, xlsx):
+        """Codex zu PR 40: eigene Zeile bearbeitet, fremde passt in Titel und Datum."""
+        own, foreign = _doc(10, "R", asn=500), _doc(99, "R", asn=10)
+        create_excel([own, foreign], {10: "0500_R.pdf", 99: "0010_R.pdf"}, xlsx, "2025")
+        ws = openpyxl.load_workbook(xlsx).active
+        row = next(r for r in (5, 6) if str(ws.cell(r, 1).value) == "500")
+        _edit(xlsx, **{f"F{row}": "bearbeitet", f"B{row}": None})
+        update_excel_with_ocr(xlsx, {10: {"betrag": 1.0}}, None, "2025", documents=[own])
+        assert _amounts(xlsx) == {"bearbeitet": 1.0, "R": None}
+
+    def test_old_file_name_beats_foreign_similar_name(self, xlsx):
+        """Neue ASN 500: 0500_R.pdf ist nicht 00500_R.pdf des fremden Belegs."""
+        create_excel([_doc(10, "R"), _doc(500, "R")],
+                     {10: "00010_R.pdf", 500: "00500_R.pdf"}, xlsx, "2025")
+        update_excel_with_ocr(xlsx, {10: {"betrag": 1.0}}, None, "2025",
+                              documents=[_doc(10, "R", asn=500)])
+        ws = openpyxl.load_workbook(xlsx).active
+        assert {str(ws.cell(r, 1).value): ws.cell(r, 8).value for r in (5, 6)} == {
+            "10": 1.0, "500": None}
+
     def test_edited_title_still_matches_by_date_or_file(self, xlsx):
         docs = [_doc(10, "A", "2025-01-01"), _doc(11, "B", "2025-01-02")]
         create_excel(docs, {11: "00011_B.pdf"}, xlsx, "2025")

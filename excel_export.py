@@ -392,7 +392,11 @@ def _match_docs_to_rows(ws, documents) -> dict:
         # Die ASN kann erst nach dem Export vergeben worden sein → auch ID prüfen
         keys = [primary] if primary == str(doc_id) else [primary, str(doc_id)]
         title = str(doc.get("title") or "").strip()
-        filename = _make_pdf_filename(doc)
+        # Auch der Name aus der Zeit vor der ASN zählt. Der Vergleich ist exakt,
+        # denn "0500_A.pdf" steckt auch in "00500_A.pdf".
+        names = {_make_pdf_filename(doc),
+                 _make_pdf_filename({**doc, "archive_serial_number": None})}
+        file_re = re.compile(r"(?<!\d)(?:" + "|".join(map(re.escape, names)) + ")")
         created = _parse_excel_date(doc.get("created"))
 
         # Erst beide Nummern prüfen, dann entscheiden: Unter der neuen ASN kann
@@ -402,11 +406,13 @@ def _match_docs_to_rows(ws, documents) -> dict:
             for row in rows_by_key.get(key, []):
                 same_title = bool(title) and str(
                     ws.cell(row=row, column=6).value or "").strip() == title
-                same_file = filename in str(ws.cell(row=row, column=10).value or "")
+                same_file = bool(file_re.search(
+                    str(ws.cell(row=row, column=10).value or "")))
                 same_date = created is not None and _parse_excel_date(
                     ws.cell(row=row, column=2).value) == created
                 if same_title or same_file:
-                    by_content[row] = same_title + same_file + same_date
+                    # PDF-Name (Nummer und Titel) vor Titel vor Datum
+                    by_content[row] = (same_file, same_title, same_date)
                 elif same_date:
                     by_date.append((key, row))
         best = [r for r, hits in by_content.items() if hits == max(by_content.values())]
