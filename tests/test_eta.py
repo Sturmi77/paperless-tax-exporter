@@ -99,7 +99,7 @@ class TestDownloadPdfsProgress:
         }
         # Dateiname wie _make_pdf_filename: 0007_Beleg_Test.pdf
         existing = tmp_path / "0007_Beleg_Test.pdf"
-        existing.write_bytes(b"%PDF-1.4")
+        existing.write_bytes(b"%PDF-1.4\n%%EOF\n")
 
         calls = []
 

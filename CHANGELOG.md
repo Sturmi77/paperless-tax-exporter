@@ -5,6 +5,23 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 
 ---
 
+## [Unveröffentlicht]
+
+### Geändert
+- OCR-Analyse füllt nur noch leere Felder. Gelbe Werte werden nicht mehr erneuert, für einen neuen Vorschlag die Zelle leeren
+- Bereits ausgefüllte Belege werden nicht erneut an das LLM geschickt (z. B. beim Nachtrag)
+
+### Behoben
+- OCR-Ergebnisse landeten bei Belegen mit ASN nicht oder in der Zeile eines fremden Belegs
+- Manuell korrigierte Werte in gelben Zellen wurden beim nächsten OCR-Lauf überschrieben
+- Bei langen Rechnungen fehlte dem LLM der Summenbereich am Dokumentende
+- Spalte „Kennzahl“ zeigte ID oder „None“ statt des Dokumenttyp-Namens
+- Abgebrochene PDF-Downloads galten beim nächsten Lauf als vollständig
+- „Gleich fertig…“ erschien bereits beim ersten Dokument
+- Jahr wird in `/api/check-exists` und `/api/start` validiert, Pfadprüfung akzeptiert keine Nachbarordner mit gleichem Präfix mehr
+
+---
+
 ## [2.3.0] – 2026-05-07
 
 ### Hinzugefügt

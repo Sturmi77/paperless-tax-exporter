@@ -70,6 +70,8 @@ Mit optionalem Unterordner (`SUBFOLDER=Privat`):
 
 OCR-Vorschlagswerte (Absender, Betrag) sind **gelb hinterlegt** und mit Kommentar versehen – zur manuellen Prüfung.
 
+Die OCR-Analyse füllt nur leere Felder. Bereits ausgefüllte Belege werden übersprungen, auch gelbe Werte bleiben erhalten. Für einen neuen Vorschlag die Zelle leeren und die Analyse erneut starten.
+
 ---
 
 ## Schnellstart (docker run)
