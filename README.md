@@ -15,6 +15,7 @@ läuft als Docker Container auf dem NAS neben der Paperless-Instanz.
 - **Subfolder-Picker Modal**: Unterordner aus Liste wählen, Suche, neuen Ordner anlegen – mit Allowlist-Validierung und Live-Pfad-Preview
 - **Drei Schritte pro Jahr**: Belege holen, Kontoauszug abgleichen, Paket für Steuerberater. Seltenere Funktionen stehen unter „Auswahl ändern“
 - **Vorschau**: Zeigt vor dem Start, wie viele Belege neu sind und wo PDF, Betrag oder Absender fehlen
+- **Hinweise vor der Weitergabe**: Fehlende Beträge, mögliche falsche Kommastellen und Doppelbelege mit Zeilennummer
 - **Belege holen**: PDFs herunterladen + Excel + Beträge auslesen (Stufe 1+2)
 - **PDFs & Excel**: Download + Aufstellung ohne OCR
 - **Nur Excel**: Ohne PDF-Download (bei bereits vorhandenen PDFs)

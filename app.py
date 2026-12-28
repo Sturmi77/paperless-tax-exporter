@@ -13,7 +13,7 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
                          append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
-                         get_docs_missing_link, repair_links, mark_possible_duplicates, \
+                         get_docs_missing_link, repair_links, mark_possible_duplicates, review_excel, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
@@ -1328,6 +1328,40 @@ def api_bank_csv_stb_export():
 
 # ── Paket für den Steuerberater ────────────────────────────────────────
 
+def _requested_excel(tmp: str) -> tuple:
+    """(Pfad, Dateiname) aus excel_file (nach tmp gespeichert) oder excel_rel_path."""
+    upload = request.files.get("excel_file")
+    data = request.form.to_dict() or request.get_json(force=True, silent=True) or {}
+    if upload and upload.filename:
+        if not upload.filename.lower().endswith(".xlsx"):
+            raise ValueError("Bitte eine .xlsx-Datei auswählen.")
+        path = os.path.join(tmp, "upload.xlsx")
+        upload.save(path)
+        return path, os.path.basename(upload.filename.replace("\\", "/"))
+    if data.get("excel_rel_path"):
+        path, _rel, _year = _resolve_excel_path(data)
+        return path, os.path.basename(path)
+    raise ValueError("Bitte eine Excel-Datei auswählen.")
+
+
+@app.route("/api/excel-review", methods=["POST"])
+def api_excel_review():
+    """Zeilen, die vor der Weitergabe zu prüfen sind. Body: excel_rel_path | excel_file"""
+    with job_lock:
+        if job_status.get("running"):
+            return jsonify({"error": "Es läuft gerade ein Export. Bitte danach erneut versuchen."}), 409
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _name = _requested_excel(tmp)
+            return jsonify(review_excel(path))
+    except PermissionError as e:
+        return jsonify({"error": str(e)}), 403
+    except (ValueError, FileNotFoundError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/api/stb-package", methods=["POST"])
 def api_stb_package():
     """
@@ -1337,21 +1371,9 @@ def api_stb_package():
     with job_lock:
         if job_status.get("running"):
             return jsonify({"error": "Es läuft gerade ein Export. Bitte danach erneut versuchen."}), 409
-    upload = request.files.get("excel_file")
-    data = request.form.to_dict() or request.get_json(force=True, silent=True) or {}
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            if upload and upload.filename:
-                if not upload.filename.lower().endswith(".xlsx"):
-                    raise ValueError("Bitte eine .xlsx-Datei auswählen.")
-                excel_path = os.path.join(tmp, "upload.xlsx")
-                upload.save(excel_path)
-                name = os.path.basename(upload.filename.replace("\\", "/"))
-            elif data.get("excel_rel_path"):
-                excel_path, _rel, _year = _resolve_excel_path(data)
-                name = os.path.basename(excel_path)
-            else:
-                raise ValueError("Bitte eine Excel-Datei auswählen.")
+            excel_path, name = _requested_excel(tmp)
             report = build_package(excel_path, name, OUTPUT_DIR)
         return jsonify({"ok": True, **report})
     except PermissionError as e:

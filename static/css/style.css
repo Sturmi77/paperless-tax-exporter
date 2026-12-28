@@ -1144,6 +1144,19 @@ body {
 .options-box .selected-info { margin-left: auto; font-weight: 400; }
 .options-content { padding: 18px 16px; }
 
+.excel-review {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: .9rem;
+  line-height: 1.5;
+}
+.excel-review summary { padding: 6px 0; cursor: pointer; font-weight: 600; color: #8a4b00; }
+.excel-review ul { max-height: 260px; margin: 6px 0; padding-left: 20px; overflow-y: auto; overflow-wrap: anywhere; }
+.excel-review .btn { margin-top: 10px; }
+
 /* Steht nach den Grundregeln, sonst gewinnt deren zweispaltiges Raster */
 @media (max-width: 600px) {
   .filter-row { grid-template-columns: minmax(0, 1fr); }

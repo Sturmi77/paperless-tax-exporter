@@ -8,6 +8,7 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 ## [Unveröffentlicht]
 
 ### Hinzugefügt
+- Hinweise in Schritt 3 (`/api/excel-review`): fehlende Beträge, KI-Beträge ohne Cent und mögliche Doppelbelege mit Zeilennummer. Die Excel wird dabei nicht geändert
 - Vorschau vor dem Export (`/api/preview`): neue Belege, fehlende PDFs, fehlende Beträge oder Absender
 - „Paket für Steuerberater“: ZIP aus der bearbeiteten Excel und den verlinkten PDFs, mit Prüfung aller Links
 - Fehlende Links werden beim nächsten Lauf mit PDF-Download nachgetragen (z. B. nach „Nur Excel“)
