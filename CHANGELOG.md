@@ -7,6 +7,12 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+- „Paket für Steuerberater“: ZIP aus der bearbeiteten Excel und den verlinkten PDFs, mit Prüfung aller Links
+- Fehlende Links werden beim nächsten Lauf mit PDF-Download nachgetragen (z. B. nach „Nur Excel“)
+- Orange markierte OCR-Beträge: Zahl steht im Text ohne Kommastellen und ist besonders zu prüfen
+- Mögliche Doppelbelege (gleicher Absender, Datum und Betrag) werden nach der OCR-Analyse in Spalte A markiert
+
 ### Geändert
 - OCR-Analyse füllt nur noch leere Felder. Gelbe Werte werden nicht mehr erneuert, für einen neuen Vorschlag die Zelle leeren
 - Bereits ausgefüllte Belege werden nicht erneut an das LLM geschickt (z. B. beim Nachtrag)
@@ -15,6 +21,7 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 - `OLLAMA_MODEL` muss exakt einem installierten Modell entsprechen, bisher genügte der gleiche Namensanfang
 
 ### Behoben
+- Links zeigten auf den Ordner einer anderen geöffneten Excel-Datei und fehlten in der geschützten Ansicht. Spalte J enthält jetzt relative Hyperlinks statt einer Formel, bestehende Formeln werden beim nächsten Lauf mit PDF-Download umgestellt
 - „Excel herunterladen“ lieferte nach jedem Lauf mit OCR einen 404
 - OCR-Betrag konnte in einer fremden Zeile landen, wenn ein Beleg erst nach dem Export eine ASN erhielt
 - Teile eines Betrags mit Leerzeichen als Tausendertrennung (`1 234,50`) galten als eigener Betrag. Ist unklar, ob die Ziffer davor dazugehört, bleibt das Feld leer

@@ -4,6 +4,7 @@ import io
 import hashlib
 import json
 import requests
+import tempfile
 import threading
 import time as _time
 from datetime import datetime, date
@@ -12,10 +13,12 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
                          append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
+                         get_docs_missing_link, repair_links, mark_possible_duplicates, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
 from pdf_export import download_pdfs
+from stb_package import build_package
 from llm_extract import extract_from_ocr, check_ollama_available
 from bank_csv import parse_bank_csv, csv_preview
 from matching_csv import match_invoices_to_bank
@@ -37,7 +40,7 @@ OLLAMA_URL       = os.environ.get("OLLAMA_URL",       "http://192.168.178.115:11
 OLLAMA_MODEL     = os.environ.get("OLLAMA_MODEL",     "qwen2.5:3b")
 WINDOWS_UNC_PATH = os.environ.get("WINDOWS_UNC_PATH", r"\\SynologyDS923\downloads\steuerberater")
 # Issue #8: Hyperlink-Modus
-# "cell"  = CELL("filename")-Formel → portabel, funktioniert nach Ordner-Verschiebung
+# "cell"  = relativer Hyperlink → funktioniert nach Ordner-Verschiebung
 # "unc"   = absoluter UNC-Pfad (bisheriges Verhalten, Fallback)
 HYPERLINK_MODE    = os.environ.get("HYPERLINK_MODE", "cell").lower()
 # Issue #8: Spalte K mit kopierbarem UNC-Pfad (plain text) einblenden
@@ -438,12 +441,20 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                 if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids
             ]
             _log(f"{len(new_docs)} neue Belege werden hinzugefügt.")
-            if not new_docs:
+            # Zeilen aus „Nur Excel“ oder nach fehlgeschlagenem Download haben keinen Link
+            unlinked_docs = get_docs_missing_link(excel_path, docs)
+            if unlinked_docs:
+                _log(f"{len(unlinked_docs)} vorhandene Belege ohne Link – PDFs werden nachgeholt.")
+            elif not new_docs:
+                _, upgraded = repair_links(excel_path, docs, {}, year_label)
+                if upgraded:
+                    _log(f"{upgraded} alte Links auf relative Links umgestellt.")
                 with job_lock:
                     job_status.update({"done": True, "running": False,
                         "error": "Keine neuen Dokumente gefunden – alle bereits im Excel vorhanden."})
                 return
-            docs_to_process = new_docs
+            new_ids = {d.get("id") for d in new_docs}
+            docs_to_process = new_docs + [d for d in unlinked_docs if d.get("id") not in new_ids]
         else:
             docs_to_process = docs
 
@@ -466,11 +477,19 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
 
         if append_mode and os.path.exists(excel_path):
             _log("Hänge neue Zeilen ans Excel an (kein Überschreiben)…")
-            added = append_to_excel(docs_to_process, pdf_map, excel_path, year_label,
+            added = append_to_excel(new_docs, pdf_map, excel_path, year_label,
                                     unc_base=WINDOWS_UNC_PATH, subfolder=subfolder,
                                     hyperlink_mode=HYPERLINK_MODE,
                                     include_text_path=INCLUDE_TEXT_PATH)
             _log(f"Excel ergänzt: {added} neue Zeile(n) hinzugefügt. Manuelle Einträge unverändert.")
+            linked, upgraded = repair_links(
+                excel_path, docs, pdf_map, year_label, unc_base=WINDOWS_UNC_PATH,
+                subfolder=subfolder, hyperlink_mode=HYPERLINK_MODE,
+                include_text_path=INCLUDE_TEXT_PATH)
+            if linked:
+                _log(f"{linked} fehlende Links nachgetragen.")
+            if upgraded:
+                _log(f"{upgraded} alte Links auf relative Links umgestellt.")
         else:
             _log("Erstelle Excel-Datei…")
             create_excel(docs_to_process, pdf_map, excel_path, year_label,
@@ -580,16 +599,21 @@ def run_stage2(excel_path, year_label, docs=None,
             ocr_results[doc_id] = {
                 "absender": None if has_correspondent else result.get("absender"),
                 "betrag":   result.get("betrag"),
+                "hinweis":  result.get("hinweis"),
             }
             if result.get("absender") and not has_correspondent:
                 _log(f"  Absender: {result['absender']}")
             if result.get("betrag") is not None:
                 _log(f"  Betrag: {result['betrag']:.2f} €")
+            if result.get("hinweis"):
+                _log(f"  ⚠ {result['hinweis']}")
 
         # Auch bei Abbruch: bisherige Ergebnisse sichern
         _log("Schreibe OCR-Ergebnisse ins Excel…")
         updated   = update_excel_with_ocr(excel_path, ocr_results, WINDOWS_UNC_PATH, year_label,
                                           subfolder=subfolder, documents=docs)
+        for numbers in mark_possible_duplicates(excel_path):
+            _log(f"⚠ Möglicher Doppelbeleg: Beleg-Nr. {', '.join(map(str, numbers))}")
         cancelled = cancel_event.is_set()
         suffix    = " (abgebrochen)" if cancelled else ""
         _log(f"✓ Stufe 2 abgeschlossen. {updated} Felder aktualisiert.{suffix}")
@@ -1258,6 +1282,53 @@ def api_bank_csv_stb_export():
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ── Paket für den Steuerberater ────────────────────────────────────────
+
+@app.route("/api/stb-package", methods=["POST"])
+def api_stb_package():
+    """
+    ZIP aus der zuletzt gespeicherten Excel und den darin verlinkten PDFs.
+    Die Excel selbst wird nicht verändert. Body: excel_rel_path | excel_file
+    """
+    with job_lock:
+        if job_status.get("running"):
+            return jsonify({"error": "Es läuft gerade ein Export. Bitte danach erneut versuchen."}), 409
+    upload = request.files.get("excel_file")
+    data = request.form.to_dict() or request.get_json(force=True, silent=True) or {}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            if upload and upload.filename:
+                if not upload.filename.lower().endswith(".xlsx"):
+                    raise ValueError("Bitte eine .xlsx-Datei auswählen.")
+                excel_path = os.path.join(tmp, "upload.xlsx")
+                upload.save(excel_path)
+                name = os.path.basename(upload.filename.replace("\\", "/"))
+            elif data.get("excel_rel_path"):
+                excel_path, _rel, _year = _resolve_excel_path(data)
+                name = os.path.basename(excel_path)
+            else:
+                raise ValueError("Bitte eine Excel-Datei auswählen.")
+            report = build_package(excel_path, name, OUTPUT_DIR)
+        return jsonify({"ok": True, **report})
+    except PermissionError as e:
+        return jsonify({"error": str(e)}), 403
+    except (ValueError, FileNotFoundError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/stb-package/<year>/<name>")
+def api_stb_package_download(year, name):
+    if not re.fullmatch(r"\d{4}", year) or not re.fullmatch(r"Steuerberater_[\w-]+\.zip", name):
+        return jsonify({"error": "Ungültiger Dateiname."}), 400
+    path = os.path.join(OUTPUT_DIR, year, name)
+    _assert_output_path(path)
+    if not os.path.isfile(path):
+        return jsonify({"error": "Paket nicht gefunden."}), 404
+    return send_file(path, as_attachment=True, download_name=name)
 
 
 if __name__ == "__main__":

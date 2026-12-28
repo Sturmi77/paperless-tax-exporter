@@ -101,6 +101,17 @@ def _amount_in_text(amount: float, text: str) -> bool:
     return bool(_find_amount(amount, text))
 
 
+def _printed_without_cents(amount: float, text: str) -> bool:
+    """
+    True, wenn ein ganzer Betrag nirgends mit Nachkommastellen steht. Oft fehlt
+    dann ein Komma (1640 statt 16,60) oder die Zahl ist gar kein Betrag.
+    """
+    if not amount or round(abs(amount) * 100) % 100:
+        return False
+    return not any(re.search(r"[.,][^\S\r\n]?(?:00|[-–—]+)$", m.group())
+                   for m in _find_amount(amount, text))
+
+
 def _printed_negative(amount: float, text: str) -> bool:
     """
     True, wenn der Betrag im Text ausschließlich mit Minus steht (-50,00 / 50,00-).
@@ -120,10 +131,11 @@ def extract_from_ocr(content: str, timeout: int = 600) -> dict:
     {
         "absender": str | None,
         "betrag":   float | None,
-        "error":    str | None   (Fehler oder Grund für einen verworfenen Betrag)
+        "error":    str | None,  (Fehler oder Grund für einen verworfenen Betrag)
+        "hinweis":  str | None   (Betrag übernommen, aber besonders zu prüfen)
     }
     """
-    result = {"absender": None, "betrag": None, "error": None}
+    result = {"absender": None, "betrag": None, "error": None, "hinweis": None}
 
     if not content or not content.strip():
         result["error"] = "Kein OCR-Text verfügbar"
@@ -164,6 +176,9 @@ def extract_from_ocr(content: str, timeout: int = 600) -> dict:
             result["error"] = f"Betrag {betrag:.2f} steht nicht im OCR-Text – verworfen"
         else:
             result["betrag"] = betrag
+            if betrag is not None and _printed_without_cents(betrag, content):
+                result["hinweis"] = ("Betrag steht ohne Kommastellen im OCR-Text – "
+                                     "mit dem Beleg vergleichen")
 
     except requests.exceptions.Timeout:
         result["error"] = f"Ollama Timeout nach {timeout}s"
