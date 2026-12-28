@@ -31,6 +31,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("btn-cancel").addEventListener("click",  cancelJob);
   $("new-export-btn").addEventListener("click", resetUI);
   initBankMatchUI();
+  initStbPackageUI();
 
   // Segmented Control für Datumsfeld (Issue #10)
   // A4: ARIA radiogroup-Pattern mit Arrow-Key-Navigation
@@ -1436,5 +1437,80 @@ async function bankStbExport() {
     );
   } catch (err) {
     bankMatchShowMsg("Verbindungsfehler: " + err.message, true);
+  }
+}
+
+// --- Paket für Steuerberater --------------------------------------------
+function initStbPackageUI() {
+  $("btn-stb-refresh").addEventListener("click", loadStbExcelList);
+  $("btn-stb-package").addEventListener("click", createStbPackage);
+  loadStbExcelList();
+}
+
+function stbShow(lines, isError, link) {
+  const box = $("stb-package-result");
+  box.replaceChildren();
+  lines.forEach(function (text) {
+    const p = document.createElement("p");
+    p.textContent = text;
+    if (isError) p.style.color = "#e53e3e";
+    box.appendChild(p);
+  });
+  if (link) {
+    const a = document.createElement("a");
+    a.href = link;
+    a.textContent = "ZIP herunterladen";
+    a.className = "btn btn-secondary";
+    box.insertBefore(a, box.children[1] || null);
+  }
+  box.classList.remove("hidden");
+}
+
+async function loadStbExcelList() {
+  const sel = $("stb-excel-select");
+  const prev = sel.value;
+  try {
+    const res = await fetch("/api/bank-csv/files?type=xlsx");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Dateiliste fehlgeschlagen");
+    sel.replaceChildren(new Option("– Excel wählen –", ""));
+    (data.files || []).forEach((f) => sel.appendChild(new Option(f.rel_path, f.rel_path)));
+    sel.value = prev;
+    if (sel.selectedIndex < 0) sel.value = "";
+  } catch (err) {
+    stbShow(["Dateiliste: " + err.message], true);
+  }
+}
+
+async function createStbPackage() {
+  const file = $("stb-excel-file").files[0];
+  const rel = $("stb-excel-select").value;
+  if (!file && !rel) {
+    stbShow(["Bitte eine Excel-Datei wählen."], true);
+    return;
+  }
+  const btn = $("btn-stb-package");
+  btn.disabled = true;
+  stbShow(["Paket wird erstellt…"]);
+  try {
+    const fd = new FormData();
+    if (file) fd.append("excel_file", file);
+    else fd.append("excel_rel_path", rel);
+    const res = await fetch("/api/stb-package", { method: "POST", body: fd });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || "Paket fehlgeschlagen");
+    const lines = [d.linked + " von " + d.rows + " Zeilen mit Beleg, " + d.pdf_count
+      + " PDFs. Gespeichert unter " + d.rel_path];
+    if (d.excel_open) {
+      lines.push("Achtung: Die Excel ist gerade geöffnet. Nicht gespeicherte Änderungen fehlen im Paket.");
+    }
+    if (d.missing.length) lines.push("Ohne Beleg im Paket:");
+    d.missing.forEach((m) => lines.push(
+      "Zeile " + m.row + " · " + (m.beleg_nr || "–") + " · " + m.beschreibung + " (" + m.grund + ")"));
+    stbShow(lines, false, "/api/stb-package/" + d.year + "/" + encodeURIComponent(d.name));
+  } catch (err) {
+    stbShow([err.message], true);
+  } finally {
+    btn.disabled = false;
   }
 }

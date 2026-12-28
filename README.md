@@ -21,7 +21,7 @@ läuft als Docker Container auf dem NAS neben der Paperless-Instanz.
 - **Überschreib-Schutz**: Modal mit drei Optionen – Nur neue hinzufügen / Alles überschreiben / Abbrechen
 - **Abbrechen-Button** während OCR – Job stoppt sauber, bisherige Ergebnisse werden gespeichert
 - **Live-Log** + OCR-Fortschrittsanzeige mit Ø-Zeit und ETA
-- **Portable Hyperlinks**: CELL-Formel-basierte Links bleiben nach Ordner-Verschiebung gültig; Fallback auf absoluten UNC-Pfad via `HYPERLINK_MODE=unc`
+- **Portable Hyperlinks**: Relative Links bleiben nach Ordner-Verschiebung gültig; Fallback auf absoluten UNC-Pfad via `HYPERLINK_MODE=unc`
 - **Kopierbarer Pfad**: Optionale Spalte K mit UNC-Pfad zum Kopieren via `INCLUDE_TEXT_PATH=true`
 - **Excel im komm|event CI**: Teal-Header, CI-Farben, Hyperlinks auf NAS-Freigabe
 - **Sicherheit**: read-only Zugriff auf Paperless, Schreibzugriff ausschließlich auf definierten Ausgabeordner
@@ -65,7 +65,7 @@ Mit optionalem Unterordner (`SUBFOLDER=Privat`):
 | G | Kennzahl | Paperless Dokumenttyp |
 | H | Rechnungssumme | OCR-Vorschlag (gelb) – manuell prüfen |
 | I | Rechnungssumme inkl. Privatanteil | leer – manuell ausfüllen |
-| J | Dateiname / Beleg | Portabler Hyperlink (CELL-Formel, bleibt nach Verschieben gültig) |
+| J | Dateiname / Beleg | Relativer Hyperlink (bleibt nach Verschieben gültig) |
 | K | UNC-Pfad | Kopierbarer absoluter Pfad (optional, `INCLUDE_TEXT_PATH=true`) |
 
 OCR-Vorschlagswerte (Absender, Betrag) sind **gelb hinterlegt** und mit Kommentar versehen – zur manuellen Prüfung.
@@ -131,7 +131,7 @@ sudo docker pull ghcr.io/sturmi77/paperless-tax-exporter:latest
 | `OLLAMA_MODEL` | Ollama Modell | `qwen2.5:3b` |
 | `OUTPUT_DIR` | Ausgabepfad im Container | `/output` |
 | `WINDOWS_UNC_PATH` | UNC-Pfad für Excel-Hyperlinks (Fallback) | `\\SynologyDS923\downloads\steuerberater` |
-| `HYPERLINK_MODE` | `cell` = portable CELL-Formel (Standard); `unc` = absoluter UNC-Pfad | `cell` |
+| `HYPERLINK_MODE` | `cell` = relativer Hyperlink (Standard); `unc` = absoluter UNC-Pfad | `cell` |
 | `INCLUDE_TEXT_PATH` | `true` = Spalte K mit kopierbarem UNC-Pfad anzeigen | `false` |
 | `TZ` | Zeitzone | `Europe/Vienna` |
 
@@ -169,25 +169,29 @@ Bereits vorhandene Belege werden übersprungen – nur neue Dokumente werden her
 
 ---
 
-## Portable Hyperlinks (v2.2)
+## Portable Hyperlinks
 
-Ab v2.2 verwendet Spalte J eine `CELL("filename",$A$1)`-Formel statt eines statischen UNC-Pfads:
+Spalte J enthält echte, relative Hyperlinks (`Belege/datei.pdf`). Sie funktionieren, solange die Excel-Datei und die PDF-Ordner zusammenbleiben, auch nach Sortieren, Löschen oder Kopieren von Zeilen. Anders als die frühere `CELL("filename")`-Formel sind sie auch in der geschützten Ansicht sichtbar.
 
-```
-=HYPERLINK(LEFT(CELL("filename",$A$1),FIND("[",CELL("filename",$A$1))-1)&"Belege\datei.pdf","datei.pdf")
-```
+**Nur die Excel-Datei zu kopieren genügt nicht:** Eine über den Browser heruntergeladene Kopie braucht den Belege-Ordner daneben, oder man öffnet das Original im Jahresordner.
 
-**Vorteile:**
-- Excel-Datei und `Belege/`-Ordner können gemeinsam verschoben werden – Links bleiben gültig
-- Kein einfrieren des Pfads beim ersten Speichern
-
-**Nur die Excel-Datei zu kopieren genügt nicht:** Die Links suchen die PDFs neben der Datei. Eine über den Browser heruntergeladene Kopie braucht daher den Belege-Ordner daneben, oder man öffnet das Original im Jahresordner.
-
-**Fehlende Links:** Zeilen aus „Nur Excel“ erhalten ihren Link beim nächsten Lauf mit PDF-Download für denselben Zeitraum. Dabei werden auch Link-Formeln früherer Versionen umgestellt.
-
-**Voraussetzung:** Die Excel-Datei muss gespeichert sein, bevor Links funktionieren (neue ungespeicherte Dateien geben `""` zurück).
+**Fehlende und alte Links:** Zeilen aus „Nur Excel“ erhalten ihren Link beim nächsten Lauf mit PDF-Download für denselben Zeitraum. Dabei werden auch alte Link-Formeln umgestellt.
 
 **Fallback auf v2.1-Verhalten:** `HYPERLINK_MODE=unc` in `.env` → absoluter UNC-Pfad wie bisher.
+
+---
+
+## Paket für Steuerberater
+
+„Paket erstellen“ erzeugt im Jahresordner eine ZIP-Datei mit der Excel, einem Ordner `Belege` mit den verlinkten PDFs und einer kurzen Anleitung.
+
+- Grundlage ist der zuletzt gespeicherte Stand der Excel mit allen manuellen Änderungen, wahlweise aus dem Ausgabeordner oder vom PC
+- Das Original bleibt unverändert, Match-Farben und Match-Status werden nur in der Kopie entfernt
+- PDFs werden im Jahresordner gesucht, auch wenn Links fehlen oder nach „Speichern unter“ woandershin zeigen
+- Zeilen ohne Beleg werden angezeigt und in der Anleitung aufgeführt
+- Nicht verlinkte PDFs kommen nicht ins Paket
+
+Nach späteren Änderungen an der Excel einfach ein neues Paket erstellen. Der Empfänger muss die ZIP-Datei vor dem Öffnen entpacken.
 
 ---
 
@@ -211,6 +215,7 @@ paperless-tax-exporter/
 ├── excel_export.py     # Excel-Generierung (openpyxl), komm|event CI
 ├── pdf_export.py       # PDF-Download aus Paperless API
 ├── llm_extract.py      # Ollama-Integration (Absender + Betrag)
+├── stb_package.py      # ZIP-Paket für den Steuerberater
 ├── templates/
 │   └── index.html      # Web-UI
 ├── static/

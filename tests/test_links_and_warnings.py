@@ -16,8 +16,6 @@ from llm_extract import _printed_without_cents
 
 OLD = ('=HYPERLINK(LEFT(CELL("filename"),FIND("[",CELL("filename"))-1)'
        '&"Archiv\\\\Belege\\\\00001_A.pdf","00001_A.pdf")')
-NEW = ('=HYPERLINK(LEFT(CELL("filename",$A$1),FIND("[",CELL("filename",$A$1))-1)'
-       '&"Archiv\\Belege\\00001_A.pdf","00001_A.pdf")')
 
 
 def _doc(i, title, created="2025-03-01"):
@@ -57,10 +55,16 @@ class TestRepairLinks:
         pdfs = {1: "x.pdf", 2: "x.pdf", 3: "00003_C.pdf"}
         assert repair_links(xlsx, docs, pdfs, "2025", subfolder="Archiv") == (1, 1)
         a, b, c = _cells(xlsx, "J5", "J6", "J7")
-        assert a.value == NEW
+        assert (a.value, a.hyperlink.target) == ("00001_A.pdf", "Archiv/Belege/00001_A.pdf")
         assert b.value == "von Hand"
-        assert '"Archiv\\Belege\\00003_C.pdf"' in c.value.replace("&", "")
+        assert (c.value, c.hyperlink.target) == ("00003_C.pdf", "Archiv/Belege/00003_C.pdf")
         assert repair_links(xlsx, docs, pdfs, "2025", subfolder="Archiv") == (0, 0)
+
+    def test_ocr_run_keeps_relative_link(self, xlsx, docs):
+        repair_links(xlsx, docs, {1: "100% #1.pdf"}, "2025")
+        update_excel_with_ocr(xlsx, {1: {"betrag": 5.5}}, r"\\nas\x", "2025", documents=docs)
+        cell = _cells(xlsx, "J5")[0]
+        assert (cell.value, cell.hyperlink.target) == ("100% #1.pdf", "Belege/100%25%20%231.pdf")
 
     def test_no_pdf_no_link(self, xlsx, docs):
         assert repair_links(xlsx, docs, {}, "2025") == (0, 0)
@@ -85,7 +89,7 @@ class TestRepairLinks:
         assert sorted(calls[0]) == [d["id"] for d in found]
         ws = openpyxl.load_workbook(xlsx).active
         assert ws.max_row == 4 + len(found)
-        assert all("CELL(" in ws.cell(row=r, column=10).value for r in range(5, 5 + len(found)))
+        assert all(ws.cell(row=r, column=10).hyperlink for r in range(5, 5 + len(found)))
         assert ws["H5"].value == 12.5
 
         # Alles vorhanden: kein weiterer Download

@@ -286,6 +286,31 @@
         <div id="bank-match-result" class="bank-match-result hidden" aria-live="polite"></div>
       </section>
 
+      <section class="card" id="stb-package-card">
+        <div class="card-title-row">
+          <h2 class="card-title">Paket für Steuerberater</h2>
+          <span class="card-title-hint">ZIP mit Excel und allen verlinkten Belegen</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="stb-excel-select">Rechnungs-Excel</label>
+          <div class="bank-file-row">
+            <select class="input" id="stb-excel-select"></select>
+            <button type="button" class="btn btn-secondary" id="btn-stb-refresh" title="Liste aktualisieren">Aktualisieren</button>
+          </div>
+          <p class="field-hint">Verwendet den zuletzt gespeicherten Stand mit allen manuellen Änderungen. Das Original bleibt unverändert.</p>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="stb-excel-file">Oder: bearbeitete Excel vom PC</label>
+          <div class="bank-upload-row">
+            <input type="file" id="stb-excel-file" accept=".xlsx"/>
+          </div>
+        </div>
+        <div class="actions actions-secondary" style="margin-top:12px;">
+          <button class="btn btn-primary" id="btn-stb-package" type="button">Paket erstellen</button>
+        </div>
+        <div id="stb-package-result" class="bank-match-result hidden" aria-live="polite"></div>
+      </section>
+
       <!-- Job-Fortschritt -->
       <section class="card hidden" id="progress-card">
         <h2 class="card-title" id="progress-title">Export wird durchgeführt…</h2>

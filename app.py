@@ -4,6 +4,7 @@ import io
 import hashlib
 import json
 import requests
+import tempfile
 import threading
 import time as _time
 from datetime import datetime, date
@@ -17,6 +18,7 @@ from excel_export import create_excel, update_excel_with_ocr, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
 from pdf_export import download_pdfs
+from stb_package import build_package
 from llm_extract import extract_from_ocr, check_ollama_available
 from bank_csv import parse_bank_csv, csv_preview
 from matching_csv import match_invoices_to_bank
@@ -38,7 +40,7 @@ OLLAMA_URL       = os.environ.get("OLLAMA_URL",       "http://192.168.178.115:11
 OLLAMA_MODEL     = os.environ.get("OLLAMA_MODEL",     "qwen2.5:3b")
 WINDOWS_UNC_PATH = os.environ.get("WINDOWS_UNC_PATH", r"\\SynologyDS923\downloads\steuerberater")
 # Issue #8: Hyperlink-Modus
-# "cell"  = CELL("filename")-Formel → portabel, funktioniert nach Ordner-Verschiebung
+# "cell"  = relativer Hyperlink → funktioniert nach Ordner-Verschiebung
 # "unc"   = absoluter UNC-Pfad (bisheriges Verhalten, Fallback)
 HYPERLINK_MODE    = os.environ.get("HYPERLINK_MODE", "cell").lower()
 # Issue #8: Spalte K mit kopierbarem UNC-Pfad (plain text) einblenden
@@ -446,7 +448,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
             elif not new_docs:
                 _, upgraded = repair_links(excel_path, docs, {}, year_label)
                 if upgraded:
-                    _log(f"{upgraded} Links auf die aktuelle Formel umgestellt.")
+                    _log(f"{upgraded} alte Links auf relative Links umgestellt.")
                 with job_lock:
                     job_status.update({"done": True, "running": False,
                         "error": "Keine neuen Dokumente gefunden – alle bereits im Excel vorhanden."})
@@ -487,7 +489,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
             if linked:
                 _log(f"{linked} fehlende Links nachgetragen.")
             if upgraded:
-                _log(f"{upgraded} Links auf die aktuelle Formel umgestellt.")
+                _log(f"{upgraded} alte Links auf relative Links umgestellt.")
         else:
             _log("Erstelle Excel-Datei…")
             create_excel(docs_to_process, pdf_map, excel_path, year_label,
@@ -1280,6 +1282,53 @@ def api_bank_csv_stb_export():
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ── Paket für den Steuerberater ────────────────────────────────────────
+
+@app.route("/api/stb-package", methods=["POST"])
+def api_stb_package():
+    """
+    ZIP aus der zuletzt gespeicherten Excel und den darin verlinkten PDFs.
+    Die Excel selbst wird nicht verändert. Body: excel_rel_path | excel_file
+    """
+    with job_lock:
+        if job_status.get("running"):
+            return jsonify({"error": "Es läuft gerade ein Export. Bitte danach erneut versuchen."}), 409
+    upload = request.files.get("excel_file")
+    data = request.form.to_dict() or request.get_json(force=True, silent=True) or {}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            if upload and upload.filename:
+                if not upload.filename.lower().endswith(".xlsx"):
+                    raise ValueError("Bitte eine .xlsx-Datei auswählen.")
+                excel_path = os.path.join(tmp, "upload.xlsx")
+                upload.save(excel_path)
+                name = os.path.basename(upload.filename.replace("\\", "/"))
+            elif data.get("excel_rel_path"):
+                excel_path, _rel, _year = _resolve_excel_path(data)
+                name = os.path.basename(excel_path)
+            else:
+                raise ValueError("Bitte eine Excel-Datei auswählen.")
+            report = build_package(excel_path, name, OUTPUT_DIR)
+        return jsonify({"ok": True, **report})
+    except PermissionError as e:
+        return jsonify({"error": str(e)}), 403
+    except (ValueError, FileNotFoundError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/stb-package/<year>/<name>")
+def api_stb_package_download(year, name):
+    if not re.fullmatch(r"\d{4}", year) or not re.fullmatch(r"Steuerberater_[\d_-]+\.zip", name):
+        return jsonify({"error": "Ungültiger Dateiname."}), 400
+    path = os.path.join(OUTPUT_DIR, year, name)
+    _assert_output_path(path)
+    if not os.path.isfile(path):
+        return jsonify({"error": "Paket nicht gefunden."}), 404
+    return send_file(path, as_attachment=True, download_name=name)
 
 
 if __name__ == "__main__":

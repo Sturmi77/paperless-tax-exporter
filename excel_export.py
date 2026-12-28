@@ -18,6 +18,7 @@ import os
 import re
 from datetime import datetime, date
 from typing import Optional
+from urllib.parse import quote
 import openpyxl
 from openpyxl.styles import (
     Font, PatternFill, Alignment, Border, Side
@@ -158,33 +159,33 @@ def _build_unc_path(unc_base, year_label, filename, subfolder: str = ""):
     return f"{base}\\{year_label}\\Belege\\{filename}"
 
 
-def _build_cell_formula(subfolder_path: str) -> str:
-    r"""
-    Baut eine portable CELL("filename")-Hyperlink-Formel.
-
-    Die Formel berechnet den Hyperlink-Pfad dynamisch zur Laufzeit:
-      LEFT(CELL("filename"), FIND("[", CELL("filename"))-1) -> Ordnerpfad der Excel-Datei
-      & "Belege\\datei.pdf" -> relativer Unterordner + Dateiname
-
-    Dadurch friert Excel den Pfad NICHT ein - er bleibt nach Ordner-Verschiebung gueltig.
-
-    Der Bezug $A$1 ist noetig: Ohne ihn liefert CELL den Pfad der gerade
-    aktiven Mappe, bei mehreren offenen Dateien also womoeglich den falschen.
-
-    WICHTIG: Funktioniert nur wenn die Datei bereits gespeichert ist.
-    In einer neuen, ungespeicherten Datei gibt CELL("filename",$A$1) "" zurueck.
-
-    subfolder_path: relativer Teilpfad nach dem Ordner der Excel-Datei
-                    z.B. "Belege\\0012_Telekom.pdf"
+def _write_link(cell, filename, year_label, unc_base=None, subfolder: str = "",
+                hyperlink_mode: str = "cell") -> None:
     """
-    return (
-        f'=HYPERLINK('
-        f'LEFT(CELL("filename",$A$1),FIND("[",CELL("filename",$A$1))-1)&"{subfolder_path}",'
-        f'"{subfolder_path.split(chr(92))[-1]}")'
-    )
+    Schreibt den Beleg-Link in Spalte J.
+
+    Standard ist ein echter, relativer Hyperlink. Er übersteht Verschieben,
+    Sortieren und Speichern in Excel und ist auch in der geschützten Ansicht
+    sichtbar. Eine Formel wäre dort leer.
+    """
+    if hyperlink_mode == "unc":
+        unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
+        cell.value = f'=HYPERLINK("{unc_path}","{filename}")' if unc_base else filename
+    else:
+        folder = f"{subfolder}/Belege" if subfolder else "Belege"
+        _set_relative_link(cell, f"{folder}/{filename}")
+    cell.font      = Font(size=10, color=COLOR_HYPERLINK, underline="single")
+    cell.alignment = Alignment(horizontal="left", vertical="center")
+    cell.border    = BORDER
 
 
-# Von früheren Versionen erzeugte Formel ohne Bezug auf die eigene Mappe
+def _set_relative_link(cell, rel_path: str, text: Optional[str] = None) -> None:
+    """rel_path: Pfad ab dem Ordner der Excel-Datei, mit / getrennt."""
+    cell.value = text or rel_path.split("/")[-1]
+    cell.hyperlink = quote(rel_path)  # sonst brechen Namen mit # oder %
+
+
+# Link-Formel früherer Versionen
 _OLD_LINK_RE = re.compile(
     r'=HYPERLINK\(LEFT\(CELL\("filename"\),FIND\("\[",CELL\("filename"\)\)-1\)'
     r'&"([^"]+)","[^"]*"\)'
@@ -192,13 +193,13 @@ _OLD_LINK_RE = re.compile(
 
 
 def _upgrade_old_links(ws) -> int:
-    """Stellt Links früherer Versionen auf die aktuelle Formel um."""
+    """Ersetzt Link-Formeln früherer Versionen durch relative Hyperlinks."""
     upgraded = 0
     for row in range(5, ws.max_row + 1):
         cell = ws.cell(row=row, column=10)
         match = _OLD_LINK_RE.fullmatch(str(cell.value or ""))
         if match:
-            cell.value = _build_cell_formula(match.group(1).replace("\\\\", "\\"))
+            _set_relative_link(cell, re.sub(r"\\+", "/", match.group(1)))
             upgraded += 1
     return upgraded
 
@@ -235,20 +236,10 @@ def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
         cell_j = ws.cell(row=row, column=10)
         if not filename or not _cell_is_empty(cell_j):
             continue
-        unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
-        if hyperlink_mode == "cell":
-            folder = f"{subfolder}\\Belege" if subfolder else "Belege"
-            cell_j.value = _build_cell_formula(f"{folder}\\{filename}")
-        elif unc_base:
-            cell_j.value = f'=HYPERLINK("{unc_path}","{filename}")'
-        else:
-            cell_j.value = filename
-        cell_j.font      = Font(size=10, color=COLOR_HYPERLINK, underline="single")
-        cell_j.alignment = Alignment(horizontal="left", vertical="center")
-        cell_j.border    = BORDER
+        _write_link(cell_j, filename, year_label, unc_base, subfolder, hyperlink_mode)
         cell_k = ws.cell(row=row, column=11) if has_text_path else None
         if cell_k is not None and unc_base and _cell_is_empty(cell_k):
-            cell_k.value     = unc_path
+            cell_k.value     = _build_unc_path(unc_base, year_label, filename, subfolder)
             cell_k.font      = Font(size=9, color="666666")
             cell_k.alignment = Alignment(horizontal="left", vertical="center")
             cell_k.border    = BORDER
@@ -321,7 +312,7 @@ def create_excel(documents, pdf_map, output_path, year_label,
     unc_base:          Windows-UNC-Pfad Basis (optional)
     ocr_results:       {doc_id: {"absender": ..., "betrag": ...}} (optional, Stufe 2)
     subfolder:         optionaler Unterordner (Allowlist-validiert, default="")
-    hyperlink_mode:    "cell" = CELL()-Formel (portabel); "unc" = absoluter UNC-Pfad (Issue #8)
+    hyperlink_mode:    "cell" = relativer Hyperlink; "unc" = absoluter UNC-Pfad (Issue #8)
     include_text_path: True = Spalte K mit kopierbarem UNC-Pfad (Issue #8)
     progress_fn:       optional callable(idx, total, title) – Fortschritt pro Zeile (Issue #19)
     overwrite:         False (Default): bestehende Datei nie überschreiben (manuelle Arbeit schützen)
@@ -432,27 +423,11 @@ def create_excel(documents, pdf_map, output_path, year_label,
         _data_cell(ws, row, 9, None, align="right",
                    number_fmt=NUMBER_FORMAT, bg=COLOR_EMPTY_BG)
 
-        # J: Dateiname / Hyperlink (Issue #8: CELL-Formel oder UNC)
+        # J: Dateiname / Hyperlink (Issue #8: relativ oder UNC)
         filename = pdf_map.get(doc_id, "")
         if filename:
-            if hyperlink_mode == "cell":
-                # CELL("filename")-Formel: portabel, funktioniert nach Ordner-Verschiebung
-                if subfolder:
-                    rel_path = f"{subfolder}\\Belege\\{filename}"
-                else:
-                    rel_path = f"Belege\\{filename}"
-                formula = _build_cell_formula(rel_path)
-            elif unc_base:
-                # Absoluter UNC-Pfad (Fallback / HYPERLINK_MODE=unc)
-                unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
-                formula  = f'=HYPERLINK("{unc_path}","{filename}")'
-            else:
-                formula = filename
-
-            cell_j = ws.cell(row=row, column=10, value=formula)
-            cell_j.font      = Font(size=10, color=COLOR_HYPERLINK, underline="single")
-            cell_j.alignment = Alignment(horizontal="left", vertical="center")
-            cell_j.border    = BORDER
+            _write_link(ws.cell(row=row, column=10), filename, year_label,
+                        unc_base, subfolder, hyperlink_mode)
 
             # Spalte K: kopierbarer UNC-Pfad (INCLUDE_TEXT_PATH=true)
             if include_text_path and unc_base:
@@ -645,14 +620,14 @@ def update_excel_with_ocr(excel_path, ocr_results, unc_base, year_label,
                 f"{OCR_COMMENT}\n{warning}" if warning else OCR_COMMENT)
             updated += 1
 
-        # Spalte J (Hyperlink) – nur Plain-Filename → HYPERLINK; CELL()-Formeln unangetastet
+        # Spalte J (Hyperlink) – nur Dateiname ohne Link → HYPERLINK
         cell_j = ws.cell(row=row_num, column=10)
         raw_j = cell_j.value
         if raw_j is None or raw_j == "":
             continue
         filename = str(raw_j)
-        if filename.startswith("="):
-            continue  # bestehende Formel (CELL/HYPERLINK) nicht umschreiben
+        if filename.startswith("=") or cell_j.hyperlink:
+            continue  # bestehenden Link nicht umschreiben
         if unc_base:
             unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
             cell_j.value      = f'=HYPERLINK("{unc_path}","{filename}")'
@@ -693,7 +668,7 @@ def append_to_excel(new_documents, pdf_map, excel_path, year_label,
     new_documents:     Liste von Paperless-Dokumenten die noch NICHT im Excel sind
     pdf_map:           {doc_id: filename}
     subfolder:         optionaler Unterordner (default="")
-    hyperlink_mode:    "cell" = CELL()-Formel; "unc" = absoluter UNC-Pfad (Issue #8)
+    hyperlink_mode:    "cell" = relativer Hyperlink; "unc" = absoluter UNC-Pfad (Issue #8)
     include_text_path: Spalte K mit kopierbarem UNC-Pfad (Issue #8)
     """
     if not os.path.exists(excel_path):
@@ -768,22 +743,8 @@ def append_to_excel(new_documents, pdf_map, excel_path, year_label,
         # J: Dateiname / Hyperlink (Issue #8)
         filename = pdf_map.get(doc_id, "")
         if filename:
-            if hyperlink_mode == "cell":
-                if subfolder:
-                    rel_path = f"{subfolder}\\Belege\\{filename}"
-                else:
-                    rel_path = f"Belege\\{filename}"
-                formula = _build_cell_formula(rel_path)
-            elif unc_base:
-                unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
-                formula  = f'=HYPERLINK("{unc_path}","{filename}")'
-            else:
-                formula = filename
-
-            cell_j = ws.cell(row=row, column=10, value=formula)
-            cell_j.font      = Font(size=10, color=COLOR_HYPERLINK, underline="single")
-            cell_j.alignment = Alignment(horizontal="left", vertical="center")
-            cell_j.border    = BORDER
+            _write_link(ws.cell(row=row, column=10), filename, year_label,
+                        unc_base, subfolder, hyperlink_mode)
 
             if include_text_path and unc_base:
                 unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
