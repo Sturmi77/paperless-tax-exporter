@@ -13,10 +13,10 @@ läuft als Docker Container auf dem NAS neben der Paperless-Instanz.
 - **Filter** nach Datumsbereich, Tags und Dokumententyp (durchsuchbare Chip-Dropdowns)
 - **Datumsfeld wählbar**: Belegdatum (`created`) oder Scan-Datum (`added`) – mit erklärendem Hilfetext
 - **Subfolder-Picker Modal**: Unterordner aus Liste wählen, Suche, neuen Ordner anlegen – mit Allowlist-Validierung und Live-Pfad-Preview
-- **Vollständiger Export**: PDFs herunterladen + Excel + OCR-Analyse (Stufe 1+2)
+- **Vollständiger Export**: PDFs herunterladen + Excel + Beträge auslesen (Stufe 1+2)
 - **PDFs & Excel**: Download + Aufstellung ohne OCR
 - **Nur Excel**: Ohne PDF-Download (bei bereits vorhandenen PDFs)
-- **OCR-Analyse**: Nachträgliche Extraktion von Absender und Betrag via Ollama (lokal, kein Cloud-LLM)
+- **Beträge auslesen**: Nachträgliche Extraktion von Absender und Betrag via Ollama (lokal, kein Cloud-LLM)
 - **Nachtrag**: Neu gescannte Belege zu bestehendem Export hinzufügen ohne Neuexport
 - **Überschreib-Schutz**: Modal mit drei Optionen – Nur neue hinzufügen / Alles überschreiben / Abbrechen
 - **Abbrechen-Button** während OCR – Job stoppt sauber, bisherige Ergebnisse werden gespeichert
@@ -70,7 +70,7 @@ Mit optionalem Unterordner (`SUBFOLDER=Privat`):
 
 OCR-Vorschlagswerte (Absender, Betrag) sind **gelb hinterlegt** und mit Kommentar versehen – zur manuellen Prüfung.
 
-Die OCR-Analyse füllt nur leere Felder. Bereits ausgefüllte Belege werden übersprungen, auch gelbe Werte bleiben erhalten. Für einen neuen Vorschlag die Zelle leeren und die Analyse erneut starten.
+„Beträge auslesen“ füllt nur leere Felder. Bereits ausgefüllte Belege werden übersprungen, auch gelbe Werte bleiben erhalten. Für einen neuen Vorschlag die Zelle leeren und die Analyse erneut starten.
 
 Ein Betrag wird nur übernommen, wenn er wörtlich im OCR-Text steht und das Dokument als Rechnung erkannt wurde. Sonst bleibt das Feld leer und der Grund steht im Log. Eingetragen wird der volle Bruttobetrag, also vor Skonto und vor Abzug von Anzahlungen.
 

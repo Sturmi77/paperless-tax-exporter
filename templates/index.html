@@ -36,19 +36,19 @@
 
         <!-- Card-Titel + Hinweistext inline (Issue #12) -->
         <div class="card-title-row">
-          <h2 class="card-title">Export konfigurieren</h2>
+          <h2 class="card-title">Belege holen</h2>
           <span class="card-title-hint">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>
               <line x1="12" y1="16" x2="12.01" y2="16"/>
             </svg>
-            Paperless wird ausschließlich lesend verwendet. Exportierte Dateien werden im konfigurierten Ausgabepfad gespeichert.
+            In Paperless wird nichts verändert.
           </span>
         </div>
 
         <!-- 1. Schnellauswahl Kalenderjahr -->
         <div class="field-group">
-          <label class="field-label">Schnellauswahl Kalenderjahr</label>
+          <label class="field-label">Jahr</label>
           <div class="quick-years" id="quick-years"></div>
         </div>
 
@@ -83,7 +83,7 @@
           <!-- 3a. Dokumententyp-Filter (Issue #7) -->
           <div class="field-group">
             <label class="field-label" for="doctype-search">Dokumententyp</label>
-            <p class="field-hint" id="doctype-hint">Kein Typ = alle Dokumenttypen im Zeitraum</p>
+            <p class="field-hint" id="doctype-hint" aria-live="polite">Lade…</p>
             <div id="doctype-loading" class="tag-loading">Lade Dokumenttypen…</div>
             <div id="doctype-error" class="error-msg hidden" role="alert"></div>
             <div class="tag-dropdown hidden" id="doctype-dropdown">
@@ -104,8 +104,8 @@
 
           <!-- 3b. Tag-Auswahl (Chip-Dropdown) -->
           <div class="field-group">
-            <label class="field-label" for="tag-search">Tags filtern</label>
-            <p class="field-hint" id="tag-hint">Kein Tag = alle Dokumente im Zeitraum</p>
+            <label class="field-label" for="tag-search">Tags</label>
+            <p class="field-hint" id="tag-hint">Optional – ohne Auswahl zählen alle Tags</p>
             <div id="tag-loading" class="tag-loading">Lade Tags aus Paperless…</div>
             <div id="tag-error" class="error-msg hidden" role="alert"></div>
             <div class="tag-dropdown hidden" id="tag-dropdown">
@@ -130,7 +130,7 @@
         <!-- F4: fieldset/legend für semantisches Grouping (Schritt 3) -->
         <fieldset class="field-group subfolder-fieldset">
           <legend class="field-label">Unterordner</legend>
-          <p class="field-hint">Optional – Unterordner für die Ausgabedateien auswählen</p>
+          <p class="field-hint">Optional – nur für die PDF-Dateien. Die Excel liegt immer im Jahresordner.</p>
           <div class="subfolder-row subfolder-picker-row">
             <div class="output-path output-path-base">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -161,7 +161,7 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <polygon points="5 3 19 12 5 21 5 3"/>
             </svg>
-            <span>Vollständiger Export<small>PDFs · Excel · OCR-Analyse</small></span>
+            <span>Vollständiger Export<small>PDFs, Excel und fehlende Beträge aus den Belegen</small></span>
           </button>
 
           <!-- Sekundär-Reihe -->
@@ -174,7 +174,7 @@
                 <polyline points="7 10 12 15 17 10"/>
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
-              <span>PDFs &amp; Excel<small>Download + Aufstellung</small></span>
+              <span>PDFs &amp; Excel<small>Ohne Beträge auszulesen</small></span>
             </button>
 
             <button class="btn btn-secondary" id="btn-stage0"
@@ -183,7 +183,7 @@
                 <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
                 <rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
               </svg>
-              <span>Nur Excel<small>Ohne PDF-Download</small></span>
+              <span>Nur Excel<small>Ohne PDFs und Beträge</small></span>
             </button>
 
             <button class="btn btn-secondary" id="btn-stage2"
@@ -191,10 +191,11 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              <span>OCR-Analyse<small>Bestehende Dateien</small></span>
+              <span>Beträge auslesen<small>Für die vorhandene Excel</small></span>
             </button>
           </div>
 
+          <div id="start-msg" class="error-msg hidden" role="alert"></div>
           <span class="selected-info" id="selected-info" aria-live="polite" aria-atomic="true">
             Datumsbereich wählen, um Export zu starten.
           </span>
@@ -228,7 +229,7 @@
         <div class="card-title-row">
           <h2 class="card-title">Kontoauszug zuordnen</h2>
           <span class="card-title-hint">
-            Fuehrend: Zahlungsdatum (Spalte C) farblich – zuerst Vorschau, dann schreiben
+            Trägt das Zahlungsdatum aus dem Kontoauszug in die Excel ein
           </span>
         </div>
 
@@ -240,7 +241,7 @@
             </select>
             <button type="button" class="btn btn-secondary" id="btn-bank-excel-refresh" title="Liste aktualisieren">Aktualisieren</button>
           </div>
-          <p class="field-hint">Alle Zeilen mit leerem Zahlungsdatum (C) – nicht nur die gefilterte Excel-Ansicht</p>
+          <p class="field-hint">Berücksichtigt alle Zeilen ohne Zahlungsdatum, auch in Excel ausgeblendete</p>
         </div>
 
         <div class="field-group">
@@ -251,13 +252,13 @@
             </select>
             <button type="button" class="btn btn-secondary" id="btn-bank-csv-refresh" title="Liste aktualisieren">Aktualisieren</button>
           </div>
-          <p class="field-hint">CSV zuvor nach dem Ausgabeordner kopieren, oder optional vom PC hochladen</p>
+          <p class="field-hint">Datei aus dem Ausgabeordner wählen oder unten vom PC hochladen</p>
         </div>
 
         <div class="field-group">
-          <label class="field-label" for="bank-csv-file">Optional: CSV vom PC</label>
+          <label class="field-label" for="bank-csv-file">Oder: CSV vom PC</label>
           <div class="bank-upload-row">
-            <button type="button" class="btn btn-secondary" id="btn-bank-csv-browse">Datei waehlen…</button>
+            <button type="button" class="btn btn-secondary" id="btn-bank-csv-browse">Datei wählen…</button>
             <span id="bank-csv-filename" class="bank-filename">Keine Datei</span>
             <input type="file" id="bank-csv-file" class="bank-file-native"
                    accept=".csv,text/csv,text/plain" aria-label="CSV vom PC hochladen"/>
@@ -267,19 +268,19 @@
         <div class="bank-match-options">
           <label class="check-label">
             <input type="checkbox" id="bank-debits-only" checked/>
-            Nur Abbuchungen (Betrag &lt; 0)
+            Nur Abbuchungen
           </label>
           <label class="check-label">
             <input type="checkbox" id="bank-only-relevant"/>
-            Nur Zeilen mit Spalte Relevant = X
+            Nur Buchungen, die in der Spalte „Relevant“ mit X markiert sind
           </label>
         </div>
 
         <div class="actions actions-secondary" style="margin-top:12px;">
-          <button class="btn btn-secondary" id="btn-bank-preview" type="button">CSV pruefen</button>
-          <button class="btn btn-secondary" id="btn-bank-dryrun" type="button">Vorschau Matching</button>
-          <button class="btn btn-primary" id="btn-bank-apply" type="button" disabled title="Zuerst Vorschau Matching ausfuehren">Zuordnung schreiben</button>
-          <button class="btn btn-secondary" id="btn-bank-stb-export" type="button" title="Farben und Match-Status fuer Steuerberater entfernen">STB-Export vorbereiten</button>
+          <button class="btn btn-secondary" id="btn-bank-preview" type="button">CSV prüfen</button>
+          <button class="btn btn-secondary" id="btn-bank-dryrun" type="button">Vorschau anzeigen</button>
+          <button class="btn btn-primary" id="btn-bank-apply" type="button" disabled title="Zuerst Vorschau anzeigen">In Excel übernehmen</button>
+          <button class="btn btn-secondary" id="btn-bank-stb-export" type="button" title="Entfernt Farben und Match-Status aus der Excel selbst">Markierungen entfernen</button>
         </div>
 
         <div id="bank-match-msg" class="error-msg hidden" role="alert" style="margin-top:10px;"></div>
@@ -366,11 +367,13 @@
           </div>
         </div>
 
+        <p id="progress-msg" class="progress-msg hidden" role="alert"></p>
+
         <div class="log-box" id="log-box"
              role="log" aria-live="polite" aria-label="Export-Protokoll"></div>
 
         <div class="actions" id="download-area" style="display:none;">
-          <a class="btn btn-success" href="/api/download-excel" download>
+          <a class="btn btn-success" id="download-excel-link" href="/api/download-excel" download>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
@@ -379,7 +382,7 @@
             Excel herunterladen
           </a>
           <button class="btn btn-secondary" id="new-export-btn">
-            Neuer Export
+            Zurück zur Übersicht
           </button>
         </div>
 
@@ -391,7 +394,7 @@
               <line x1="15" y1="9" x2="9" y2="15"/>
               <line x1="9" y1="9" x2="15" y2="15"/>
             </svg>
-            OCR abbrechen
+            Abbrechen
           </button>
         </div>
       </section>
@@ -401,7 +404,7 @@
     <footer class="footer">
       <a href="http://www.kommevent.at/" target="_blank">komm|event</a>
       · Agentur für Kommunikation &amp; Events
-      · {{ app_title }} v2.2 · <span id="footer-year"></span>
+      · {{ app_title }} · <span id="footer-year"></span>
     </footer>
 
   </div>

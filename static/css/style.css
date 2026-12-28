@@ -3,8 +3,8 @@
 
 :root {
   /* komm|event CI */
-  --primary:      #2997ab;
-  --primary-hov:  #1e7d8f;
+  --primary:      #1e7d8f;
+  --primary-hov:  #186573;
   --primary-light:#c5d2d4;
   --primary-pale: #eef6f8;
   --dark:         #333333;
@@ -18,7 +18,7 @@
   --surface-2:    #f8fbfc;
   --border:       #dde8ea;
   --text:         #444444;
-  --text-muted:   #7a9298;
+  --text-muted:   #5a7077;
 
   /* Tag-Chips */
   --tag-bg:       #eef6f8;
@@ -148,7 +148,7 @@ body {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: .75rem;
+  font-size: .85rem;
   font-weight: 400;
   color: var(--text-muted);
   text-transform: none;
@@ -178,7 +178,7 @@ body {
 }
 /* field-hint: ersetzt inline .hint im Label (F1: Kontrastfix) */
 .field-hint {
-  font-size: .78rem;
+  font-size: .85rem;
   color: var(--text-muted);
   margin: 0 0 6px;
   line-height: 1.4;
@@ -462,7 +462,7 @@ body {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin-top: 8px;
+  margin: 8px 0 20px;
 }
 .date-filter-toggle {
   display: flex;
@@ -1106,3 +1106,22 @@ body {
   word-break: break-all;
 }
 .subfolder-fieldset legend + * { clear: both; }
+
+/* ─── Meldungen und Hinweise ───────────────────────────────────────── */
+.subfolder-fieldset { min-width: 0; }  /* fieldset wächst sonst mit dem längsten Inhalt */
+.output-path { min-width: 0; overflow-wrap: anywhere; }
+.field-hint-warn { color: #8a4b00; font-weight: 600; }
+.progress-msg {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--primary-pale);
+}
+.progress-msg-error { background: #fdecec; border-color: #f3b4b4; color: #9b1c1c; }
+
+/* Steht nach den Grundregeln, sonst gewinnt deren zweispaltiges Raster */
+@media (max-width: 600px) {
+  .filter-row { grid-template-columns: minmax(0, 1fr); }
+  .card-title-row { flex-direction: column; gap: 4px; }
+}

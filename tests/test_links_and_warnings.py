@@ -94,7 +94,8 @@ class TestRepairLinks:
 
         # Alles vorhanden: kein weiterer Download
         app_module.run_stage1("2025-01-01", "2025-12-31", [], [], "2025")
-        assert "Keine neuen" in app_module.job_status["error"]
+        assert app_module.job_status["error"] is None
+        assert "bereits in der Excel" in app_module.job_status["notice"]
         assert len(calls) == 1
 
 
