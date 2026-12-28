@@ -14,6 +14,10 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 - Mögliche Doppelbelege (gleicher Absender, Datum und Betrag) werden nach der OCR-Analyse in Spalte A markiert
 
 ### Geändert
+- Dokumenttyp „Rechnungen“ ist vorausgewählt. Ohne Auswahl warnt die Oberfläche, dass alle Dokumente übernommen werden
+- „Keine neuen Belege“ gilt nicht mehr als Fehler, „Vollständiger Export“ liest danach trotzdem fehlende Beträge aus
+- Verständlichere Texte, höherer Kontrast, „STB-Export vorbereiten“ heißt „Markierungen entfernen“ und „OCR-Analyse“ heißt „Beträge auslesen“
+- `/api/start` antwortet bei laufendem Export mit 409 statt 400
 - OCR-Analyse füllt nur noch leere Felder. Gelbe Werte werden nicht mehr erneuert, für einen neuen Vorschlag die Zelle leeren
 - Bereits ausgefüllte Belege werden nicht erneut an das LLM geschickt (z. B. beim Nachtrag)
 - LLM-Abfrage überarbeitet: JSON-Schema, genauere Regeln für Skonto, Anzahlung und Vormonatsbeträge, Summenzeilen aus dem Mittelteil langer Dokumente
@@ -21,6 +25,10 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 - `OLLAMA_MODEL` muss exakt einem installierten Modell entsprechen, bisher genügte der gleiche Namensanfang
 
 ### Behoben
+- Nach einem Fehler fehlten Meldung und Rückweg zur Übersicht
+- Laufender Export wird nach dem Neuladen und in weiteren Fenstern angezeigt
+- Beim „Vollständigen Export“ konnte die Anzeige zwischen Download und Beträgen zu früh enden
+- Tag-Auswahl ragte am Handy aus dem Bild
 - Links zeigten auf den Ordner einer anderen geöffneten Excel-Datei und fehlten in der geschützten Ansicht. Spalte J enthält jetzt relative Hyperlinks statt einer Formel, bestehende Formeln werden beim nächsten Lauf mit PDF-Download umgestellt
 - „Excel herunterladen“ lieferte nach jedem Lauf mit OCR einen 404
 - OCR-Betrag konnte in einer fremden Zeile landen, wenn ein Beleg erst nach dem Export eine ASN erhielt

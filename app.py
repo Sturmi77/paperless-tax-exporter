@@ -68,6 +68,7 @@ job_status = {
     "log":        [],
     "done":       False,
     "error":      None,
+    "notice":     None,       # Ergebnis ohne Fehler, z. B. nichts Neues gefunden
     "cancelled":  False,      # Issue #2
     "excel_path": None,
     "doc_count":  0,
@@ -135,12 +136,13 @@ def _validate_year_label(value) -> str:
     return label
 
 
-def _job_status_reset(stage, excel_path=None):
+def _job_status_reset(stage, excel_path=None, keep_log=False):
     """Job-Status für neuen Lauf initialisieren. excel_path: bereits vorhandene Datei."""
     is_stage2 = (stage == "stage2")
     with job_lock:
         job_status.update({
-            "log": [], "done": False, "error": None, "cancelled": False,
+            "log": job_status["log"] if keep_log else [],
+            "done": False, "error": None, "notice": None, "cancelled": False,
             "excel_path": excel_path, "doc_count": 0, "stage": stage,
             "s0_current": 0, "s0_total": 0, "s0_current_title": "",
             "s0_start_time": None, "s0_last_doc_time": None,
@@ -306,9 +308,9 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
         if subfolder:
             _log(f"Unterordner: {subfolder}")
 
-        _log("Lade Correspondents aus Paperless…")
+        _log("Lade Absender aus Paperless…")
         correspondents = get_all_correspondents()
-        _log(f"{len(correspondents)} Correspondents geladen.")
+        _log(f"{len(correspondents)} Absender geladen.")
 
         _log("Lade Dokumentenliste…")
         docs = get_documents(date_from, date_to, tag_ids, date_field, document_type_ids)
@@ -332,8 +334,8 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
             _log(f"{len(new_docs)} neue Belege werden angehängt.")
             if not new_docs:
                 with job_lock:
-                    job_status.update({"done": True, "running": False,
-                        "error": "Keine neuen Dokumente – bestehende Excel unverändert belassen."})
+                    job_status.update({"done": True, "running": False, "excel_path": excel_path,
+                        "notice": "Alle gefundenen Belege stehen bereits in der Excel. Es wurde nichts geändert."})
                 return
             docs_to_process = new_docs
         else:
@@ -387,7 +389,8 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
 # ── Stufe 1: Download + Excel ──────────────────────────────────────────
 def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                date_field="created", append_mode=False, document_type_ids=None,
-               subfolder: str = ""):
+               subfolder: str = "", final: bool = True):
+    """final=False: Stufe 2 folgt direkt, der Job bleibt nach Erfolg aktiv."""
     global job_status
     try:
         _job_status_reset("stage1")
@@ -398,7 +401,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
         if os.path.exists(excel_path):
             append_mode = True
 
-        mode_label = "Nachtrag" if append_mode else "Stufe 1"
+        mode_label = "Nachtrag" if append_mode else "Export"
         _log(f"{mode_label} gestartet: {date_from} bis {date_to}")
         if tag_names:
             _log(f"Tags: {', '.join(tag_names)}")
@@ -406,9 +409,9 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
         if subfolder:
             _log(f"Unterordner: {subfolder}")
 
-        _log("Lade Correspondents aus Paperless…")
+        _log("Lade Absender aus Paperless…")
         correspondents = get_all_correspondents()
-        _log(f"{len(correspondents)} Correspondents geladen.")
+        _log(f"{len(correspondents)} Absender geladen.")
 
         _log("Lade Dokumentenliste…")
         docs = get_documents(date_from, date_to, tag_ids, date_field, document_type_ids)
@@ -450,8 +453,9 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                 if upgraded:
                     _log(f"{upgraded} alte Links auf relative Links umgestellt.")
                 with job_lock:
-                    job_status.update({"done": True, "running": False,
-                        "error": "Keine neuen Dokumente gefunden – alle bereits im Excel vorhanden."})
+                    job_status.update({"done": final, "running": not final, "excel_path": excel_path,
+                        "notice": "Alle gefundenen Belege stehen bereits in der Excel."
+                                  + (f" {upgraded} alte Links wurden umgestellt." if upgraded else "")})
                 return
             new_ids = {d.get("id") for d in new_docs}
             docs_to_process = new_docs + [d for d in unlinked_docs if d.get("id") not in new_ids]
@@ -500,7 +504,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
 
         with job_lock:
             job_status.update({
-                "done": True, "running": False, "excel_path": excel_path,
+                "done": final, "running": not final, "excel_path": excel_path,
                 "log": job_status["log"] + [
                     f"✓ {mode_label} abgeschlossen. {len(docs_to_process)} Belege exportiert."
                 ],
@@ -517,11 +521,11 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
 # ── Stufe 2: OCR-Analyse via Ollama ───────────────────────────────────
 def run_stage2(excel_path, year_label, docs=None,
                date_from=None, date_to=None, tag_ids=None, date_field="created",
-               document_type_ids=None, subfolder: str = ""):
+               document_type_ids=None, subfolder: str = "", keep_log: bool = False):
     """Issue #2: cancel_event wird nach jedem Dokument geprüft."""
     global job_status
     try:
-        _job_status_reset("stage2", excel_path)
+        _job_status_reset("stage2", excel_path, keep_log)
 
         ok, msg = check_ollama_available()
         if not ok:
@@ -616,7 +620,7 @@ def run_stage2(excel_path, year_label, docs=None,
             _log(f"⚠ Möglicher Doppelbeleg: Beleg-Nr. {', '.join(map(str, numbers))}")
         cancelled = cancel_event.is_set()
         suffix    = " (abgebrochen)" if cancelled else ""
-        _log(f"✓ Stufe 2 abgeschlossen. {updated} Felder aktualisiert.{suffix}")
+        _log(f"✓ Beträge ausgelesen. {updated} Felder aktualisiert.{suffix}")
 
         with job_lock:
             job_status.update({"done": True, "running": False,
@@ -733,7 +737,7 @@ def api_start():
     global job_status
     with job_lock:
         if job_status["running"]:
-            return jsonify({"error": "Ein Job läuft bereits."}), 400
+            return jsonify({"error": "Es läuft bereits ein Export."}), 409
 
     data                = request.json
     date_from           = data.get("date_from")
@@ -756,7 +760,11 @@ def api_start():
         return jsonify({"error": "Bitte Datumsbereich angeben."}), 400
 
     with job_lock:
-        job_status.update({"running": True, "done": False, "log": [], "error": None})
+        if job_status["running"]:
+            return jsonify({"error": "Es läuft bereits ein Export."}), 409
+        # stage sofort setzen, damit andere Fenster den neuen Lauf erkennen
+        job_status.update({"running": True, "done": False, "log": [], "error": None,
+                           "notice": None, "stage": "stage1" if mode == "both" else mode})
 
     if mode == "stage0":
         thread = threading.Thread(
@@ -773,7 +781,7 @@ def api_start():
             with job_lock:
                 job_status["running"] = False
             return jsonify({
-                "error": "Excel nicht gefunden. Bitte zuerst Stufe 1 ausführen."
+                "error": "Excel nicht gefunden. Bitte zuerst „PDFs & Excel“ ausführen."
             }), 400
         thread = threading.Thread(
             target=run_stage2,
@@ -785,16 +793,14 @@ def api_start():
         def run_both():
             run_stage1(date_from, date_to, tag_ids, tag_names, year_label, date_field,
                        append_mode=append_mode, document_type_ids=document_type_ids,
-                       subfolder=subfolder)
+                       subfolder=subfolder, final=False)
             with job_lock:
                 ep  = job_status.get("excel_path")
                 err = job_status.get("error")
             if ep and not err:
-                with job_lock:
-                    job_status.update({"running": True, "done": False})
-                cancel_event.clear()  # Sicherstellen dass kein alter Abbruch-State hängt
                 run_stage2(ep, year_label, None, date_from, date_to, tag_ids, date_field,
-                           document_type_ids=document_type_ids, subfolder=subfolder)
+                           document_type_ids=document_type_ids, subfolder=subfolder,
+                           keep_log=True)
         thread = threading.Thread(target=run_both, daemon=True)
     else:
         # stage1

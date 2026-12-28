@@ -8,6 +8,7 @@ let doctypeDropdown  = null;  // createChipDropdown Handle für Dokumenttypen
 let pollTimer    = null;   // setTimeout-Handle (ersetzt setInterval)
 let pollRunning  = false;  // true solange ein fetch läuft → keine Parallelinstanz
 let lastLogCount = 0;
+let pollFailures = 0;      // Statusabfragen in Folge ohne Antwort
 
 // --- Init --------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", () => {
@@ -15,9 +16,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if (fy) fy.textContent = new Date().getFullYear();
 
   buildYearButtons();
-  loadTags();
-  loadDocumentTypes();
+  loadFilters();
   checkConnection();
+  resumeRunningJob();
   updateOutputPath();
 
   $("date-from").addEventListener("change", () => { clearActiveYear(); updateInfo(); updateSubfolderPreview(); });
@@ -90,7 +91,7 @@ function showGlobalError(msg) {
     banner.id        = "global-error-banner";
     banner.setAttribute("role", "alert");
     banner.className = "global-error-banner";
-    banner.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span id="global-error-text"></span><button class="global-error-retry" onclick="checkConnection(); loadTags(); loadDocumentTypes();" title="Erneut versuchen">Verbindung wiederherstellen</button>';
+    banner.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span id="global-error-text"></span><button class="global-error-retry" onclick="checkConnection(); loadFilters();" title="Erneut versuchen">Verbindung wiederherstellen</button>';
     document.querySelector(".main").prepend(banner);
   }
   $("global-error-text").textContent = msg;
@@ -114,7 +115,7 @@ async function checkConnection() {
       setBadge("error", "Paperless nicht erreichbar", data.error || "");
       showGlobalError("Paperless NGX ist nicht erreichbar. Bitte Verbindung und URL prüfen.");
     } else {
-      const ollama = data.ollama_available ? " · Ollama ✓" : " · Ollama ✗";
+      const ollama = data.ollama_available ? " · KI bereit" : " · KI nicht erreichbar";
       setBadge("ok", "Paperless verbunden" + ollama, data.ollama_status || "");
       hideGlobalError();
     }
@@ -399,8 +400,8 @@ function getDateField() {
 
 // --- Datumsfeld-Hilfetext (Issue #10) --------------------------------------
 const DATE_TOGGLE_HINTS = {
-  created: 'Filtert nach dem Datum auf der Rechnung ("created" in Paperless)',
-  added:   'Filtert nach dem Datum, an dem das Dokument in Paperless eingescannt wurde',
+  created: 'Zeitraum bezieht sich auf das Datum der Rechnung',
+  added:   'Zeitraum bezieht sich auf den Tag, an dem der Beleg in Paperless aufgenommen wurde',
 };
 
 function updateDateToggleHint() {
@@ -424,6 +425,7 @@ function updateDateToggleHint() {
  *   errorId:        ID des Fehler-Elements (optional)
  *   items:          Array von { id, name } Objekten
  *   onSelectionChange: callback(selectedIds: Set) – wird bei jeder Änderung aufgerufen
+ *   initialIds:     vorausgewählte IDs (optional)
  *   placeholder:    Placeholder-Text wenn nichts ausgewählt (default: 'Auswählen…')
  * }
  *
@@ -436,6 +438,7 @@ function createChipDropdown(config) {
     items = [],
     onSelectionChange = () => {},
     placeholder = 'Auswählen…',
+    initialIds = [],
   } = config;
 
   const container  = $(containerId);
@@ -444,7 +447,7 @@ function createChipDropdown(config) {
   const searchEl   = $(searchId);
   const panel      = $(panelId);
 
-  const selectedIds = new Set();
+  const selectedIds = new Set(initialIds);
   let currentItems  = [...items].sort((a, b) => a.name.localeCompare(b.name, 'de'));
 
   function renderPanel(filter = '') {
@@ -526,6 +529,10 @@ function createChipDropdown(config) {
 }
 
 // --- Dokumenttypen laden (Issue #7) -----------------------------------
+const DEFAULT_DOCTYPE_RE = /^rechnung(en)?$/i;
+let filtersReady = false;
+
+/** Rückgabe: true, wenn die Auswahl nutzbar ist. */
 async function loadDocumentTypes() {
   try {
     const res  = await fetch('/api/document-types');
@@ -537,7 +544,8 @@ async function loadDocumentTypes() {
     if (types.length === 0) {
       // Keine Typen vorhanden – Lade-Spinner ausblenden, kein Fehler
       $('doctype-loading').classList.add('hidden');
-      return;
+      $('doctype-hint').textContent = 'In Paperless sind keine Dokumenttypen angelegt';
+      return true;
     }
 
     doctypeDropdown = createChipDropdown({
@@ -549,14 +557,26 @@ async function loadDocumentTypes() {
       loadingId:    'doctype-loading',
       items:        types,
       placeholder:  'Typ wählen…',
-      onSelectionChange: () => updateInfo(),
+      initialIds:   types.filter(t => DEFAULT_DOCTYPE_RE.test(t.name)).map(t => t.id),
+      onSelectionChange: (ids) => { updateDoctypeHint(ids); updateInfo(); },
     });
+    return true;
   } catch (err) {
     $('doctype-loading').classList.add('hidden');
+    $('doctype-hint').textContent = '';
     const errEl = $('doctype-error');
-    errEl.textContent = `Fehler beim Laden der Dokumenttypen: ${err.message}`;
+    errEl.textContent = `Dokumenttypen konnten nicht geladen werden: ${err.message}. Bitte Seite neu laden.`;
     errEl.classList.remove('hidden');
+    return false;
   }
+}
+
+function updateDoctypeHint(ids) {
+  const hint = $('doctype-hint');
+  hint.textContent = ids.size > 0
+    ? 'Nur diese Typen werden übernommen'
+    : 'Achtung: Alle Dokumente im Zeitraum werden übernommen, auch Verträge und Privates';
+  hint.classList.toggle('field-hint-warn', ids.size === 0);
 }
 
 // --- Tags laden --------------------------------------------------------
@@ -574,14 +594,20 @@ async function loadTags() {
 
     allTags = data.tags || [];
     renderTags();
-    enableButtons();
     updateInfo();
   } catch (err) {
     $("tag-loading").classList.add("hidden");
     $("tag-error").textContent = `Fehler beim Laden der Tags: ${err.message}`;
     $("tag-error").classList.remove("hidden");
-    enableButtons();
   }
+}
+
+/** Startknöpfe erst freigeben, wenn die Vorauswahl steht – sonst ginge alles in den Export. */
+async function loadFilters() {
+  const [, typesOk] = await Promise.all([loadTags(), loadDocumentTypes()]);
+  filtersReady = typesOk;
+  if (typesOk) enableButtons();
+  updateInfo();
 }
 
 const EXPORT_BTN_IDS = ["btn-stage0", "btn-stage1", "btn-both", "btn-stage2"];
@@ -650,8 +676,8 @@ function updateInfo() {
     ? `${selectedTags.size} Tag(s) ausgewählt`
     : "alle Tags";
   const doctypeText = (doctypeDropdown && doctypeDropdown.selectedIds.size > 0)
-    ? ` · ${doctypeDropdown.selectedIds.size} Typ(en)`
-    : "";
+    ? ` · ${doctypeDropdown.selectedIds.size} Dokumenttyp(en)`
+    : " · alle Dokumenttypen";
   info.textContent = `${formatDate(from)} – ${formatDate(to)} · ${tagText}${doctypeText}`;
 }
 
@@ -791,40 +817,13 @@ async function startExport(mode) {
   const appendMode = confirmed === "append";
 
   const titles = {
-    stage0:  appendMode ? "Neue Belege ans Excel anhängen…" : "Nur Excel wird erstellt…",
+    stage0:  appendMode ? "Neue Belege werden angehängt…" : "Nur Excel wird erstellt…",
     stage1:  appendMode ? "Neue Belege werden hinzugefügt…" : "PDFs & Excel wird erstellt…",
-    stage2:  "OCR-Analyse läuft…",
-    both:    appendMode ? "Neue Belege + OCR-Analyse läuft…" : "Vollständiger Export läuft…",
+    stage2:  "Beträge werden ausgelesen…",
+    both:    appendMode ? "Neue Belege werden hinzugefügt…" : "Vollständiger Export läuft…",
   };
 
-  $("config-card").classList.add("hidden");
-  $("bank-match-card").classList.add("hidden");
-  $("progress-card").classList.remove("hidden");
-  $("download-area").style.display = "none";
-  $("s0-progress").classList.add("hidden");
-  $("s1-progress").classList.add("hidden");
-  $("ocr-progress").classList.add("hidden");
-  // Zeiten des vorigen Laufs entfernen – neue kommen erst nach dem ersten Dokument
-  ["s0", "s1", "ocr"].forEach(p => {
-    $(`${p}-avg-time`).textContent = "";
-    $(`${p}-eta`).textContent = "";
-  });
-  $("btn-cancel").classList.add("hidden");
-
-  const titleEl = $("progress-title");
-  if (titleEl) {
-    titleEl.textContent = titles[mode] || "Export läuft…";
-    delete titleEl.dataset.phase;
-  }
-
-  const bar = $("progress-bar");
-  bar.className     = "progress-bar indeterminate";
-  bar.style.width   = "";
-  bar.style.background = "";
-  bar.setAttribute("aria-valuenow", "0");
-
-  $("log-box").innerHTML = "";
-  lastLogCount = 0;
+  showProgress(titles[mode] || "Export läuft…");
 
   try {
     const res = await fetch("/api/start", {
@@ -840,20 +839,79 @@ async function startExport(mode) {
         append_mode: appendMode,
       }),
     });
-    if (!res.ok) {
+    if (res.status === 409) {
+      // Jemand anderes war schneller: dessen Lauf anzeigen
+      showProgress("Es läuft bereits ein Export", "Dein Export wurde nicht gestartet. Du siehst hier den laufenden.");
+    } else if (!res.ok) {
       const err = await res.json();
-      logLine(`Fehler: ${err.error}`, "error");
-      resetToConfig();
+      resetUI();
+      showStartError(err.error || "Export konnte nicht gestartet werden.");
       return;
     }
   } catch (err) {
-    logLine(`Verbindungsfehler: ${err.message}`, "error");
-    resetToConfig();
+    resetUI();
+    showStartError(`Keine Verbindung zur App: ${err.message}`);
     return;
   }
 
   // setTimeout-Loop starten (kein setInterval → keine parallelen Instanzen)
   schedulePoll();
+}
+
+function showStartError(text) {
+  $("start-msg").textContent = text;
+  $("start-msg").classList.remove("hidden");
+}
+
+/** Laufenden Export nach dem Neuladen oder in einem zweiten Fenster anzeigen. */
+async function resumeRunningJob() {
+  try {
+    const data = await (await fetch("/api/status")).json();
+    if (!data.running || pollTimer !== null || pollRunning) return;
+    showProgress("Export läuft…");
+    schedulePoll();
+  } catch { /* checkConnection zeigt Verbindungsfehler */ }
+}
+
+const OVERVIEW_CARDS = ["config-card", "bank-match-card", "stb-package-card"];
+
+function setProgressMsg(text, type = "info") {
+  const el = $("progress-msg");
+  el.textContent = text || "";
+  el.className = `progress-msg progress-msg-${type}` + (text ? "" : " hidden");
+}
+
+function showProgress(title, message = "") {
+  OVERVIEW_CARDS.forEach(id => $(id).classList.add("hidden"));
+  $("start-msg").classList.add("hidden");
+  $("progress-card").classList.remove("hidden");
+  $("download-area").style.display = "none";
+  setProgressMsg(message);
+  pollFailures = 0;
+  $("s0-progress").classList.add("hidden");
+  $("s1-progress").classList.add("hidden");
+  $("ocr-progress").classList.add("hidden");
+  // Zeiten des vorigen Laufs entfernen – neue kommen erst nach dem ersten Dokument
+  ["s0", "s1", "ocr"].forEach(p => {
+    $(`${p}-avg-time`).textContent = "";
+    $(`${p}-eta`).textContent = "";
+  });
+  $("btn-cancel").classList.add("hidden");
+
+  const titleEl = $("progress-title");
+  if (titleEl) {
+    titleEl.textContent = title;
+    delete titleEl.dataset.phase;
+  }
+
+  const bar = $("progress-bar");
+  bar.className     = "progress-bar indeterminate";
+  bar.style.width   = "";
+  bar.style.background = "";
+  bar.setAttribute("aria-valuenow", "0");
+
+  $("log-box").innerHTML = "";
+  lastLogCount = 0;
 }
 
 // --- Poll-Loop (setTimeout statt setInterval) --------------------------
@@ -956,6 +1014,8 @@ async function pollStatus() {
     const res  = await fetch("/api/status");
     const data = await res.json();
 
+    if (pollFailures) { pollFailures = 0; setProgressMsg(""); }
+
     const lines = data.log || [];
     for (let i = lastLogCount; i < lines.length; i++) {
       const line = lines[i];
@@ -979,7 +1039,7 @@ async function pollStatus() {
     if (data.cancellable) {
       if (cancelBtn.classList.contains("hidden")) {
         cancelBtn.disabled  = false;
-        cancelBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg> OCR abbrechen';
+        cancelBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg> Abbrechen';
         cancelBtn.classList.remove("hidden");
         // P4: Fokus auf Cancel-Button beim ersten Einblenden
         cancelBtn.focus();
@@ -998,7 +1058,7 @@ async function pollStatus() {
       const phaseLabels = {
         stage0: "Excel wird erstellt…",
         stage1: "PDFs werden heruntergeladen…",
-        stage2: "OCR-Analyse läuft…",
+        stage2: "Beträge werden ausgelesen…",
         both:   "Export läuft…",
       };
       const lbl = phaseLabels[data.stage];
@@ -1009,7 +1069,7 @@ async function pollStatus() {
       }
     }
 
-    if (data.done) {
+    if (data.done || !data.running) {
       stopPoll();
       lastLogCount = 0;
       $("btn-cancel").classList.add("hidden");
@@ -1017,22 +1077,26 @@ async function pollStatus() {
       const bar = $("progress-bar");
       bar.className = "progress-bar";
 
-      if (data.error) {
-        bar.style.width      = "100%";
-        bar.style.background = "#e53e3e";
-      } else {
-        bar.style.width      = "100%";
-        bar.style.background = data.cancelled ? "#e69800" : "#2e7d32";
-        $("download-area").style.display = "flex";
-        const ct = $("progress-title");
-        if (ct) {
-          ct.textContent   = data.cancelled ? "Job abgebrochen" : "Export abgeschlossen";
-          ct.dataset.phase = "done";
-        }
-      }
+      // Ohne „done“ wurde die App während des Laufs neu gestartet
+      const error = data.error
+        || (data.done ? null : "Der Export wurde unterbrochen. Bitte erneut starten.");
+      bar.style.width      = "100%";
+      bar.style.background = error ? "#e53e3e" : data.cancelled ? "#e69800" : "#2e7d32";
+      setProgressMsg(error || data.notice, error ? "error" : "info");
+      $("download-area").style.display = "flex";
+      $("download-excel-link").classList.toggle("hidden", !data.excel_path);
+      const ct = $("progress-title");
+      ct.textContent = error ? "Nicht abgeschlossen"
+        : data.cancelled ? "Abgebrochen"
+        : data.notice ? "Nichts Neues" : "Fertig";
+      ct.dataset.phase = "done";
       return; // kein schedulePoll() mehr
     }
-  } catch { /* ignore */ }
+  } catch {
+    if (++pollFailures === 5) {
+      setProgressMsg("Keine Verbindung zur App. Es wird weiter versucht, der Export läuft eventuell noch.", "error");
+    }
+  }
 
   pollRunning = false;
   schedulePoll(); // nächsten Tick erst hier einplanen → nie parallel
@@ -1061,19 +1125,13 @@ function logLine(text, type = "") {
 }
 
 // --- Reset -------------------------------------------------------------
-function resetToConfig() {
-  stopPoll();
-  $("progress-card").classList.add("hidden");
-  $("config-card").classList.remove("hidden");
-  $("bank-match-card").classList.remove("hidden");
-  enableButtons();
-}
-
 function resetUI() {
   stopPoll();
   $("progress-card").classList.add("hidden");
-  $("config-card").classList.remove("hidden");
-  $("bank-match-card").classList.remove("hidden");
+  OVERVIEW_CARDS.forEach(id => $(id).classList.remove("hidden"));
+  $("start-msg").classList.add("hidden");
+  loadBankFileList("xlsx");
+  loadStbExcelList();
   $("progress-bar").style.width      = "0%";
   $("progress-bar").style.background = "var(--primary)";
   $("progress-bar").className        = "progress-bar";
@@ -1084,7 +1142,7 @@ function resetUI() {
   $("ocr-progress").classList.add("hidden");
   $("btn-cancel").classList.add("hidden");
   lastLogCount = 0;
-  enableButtons();
+  if (filtersReady) enableButtons();
 }
 
 // --- Issue #25 / #28 / #29 / #34: Kontoauszug-Matching ----------------
@@ -1100,8 +1158,8 @@ function setBankApplyEnabled(enabled) {
   if (!ba) return;
   ba.disabled = !enabled;
   ba.title = enabled
-    ? "Vorschau geprueft – Zuordnung ins Excel schreiben"
-    : "Zuerst Vorschau Matching ausfuehren";
+    ? "Vorschau geprüft – Zuordnung ins Excel schreiben"
+    : "Zuerst Vorschau anzeigen";
 }
 
 function invalidateBankDryRun() {
@@ -1173,7 +1231,7 @@ async function loadBankFileList(type) {
   sel.innerHTML = "";
   const ph = document.createElement("option");
   ph.value = "";
-  ph.textContent = type === "xlsx" ? "– Excel waehlen –" : "– CSV waehlen –";
+  ph.textContent = type === "xlsx" ? "– Excel wählen –" : "– CSV wählen –";
   sel.appendChild(ph);
   try {
     const res = await fetch("/api/bank-csv/files?type=" + encodeURIComponent(type));
@@ -1226,13 +1284,13 @@ function renderBankMatchResult(data) {
   if (data.excel_rel_path) {
     html += "<p>Excel: <code>" + data.excel_rel_path + "</code></p>";
   }
-  html += "<p class=\"field-hint\">Spalte C: gruen=Datum gesetzt, gelb=mehrdeutig, rot=nicht gefunden, grau=kein Betrag. "
-    + "Fehlende Beleg-Nr. (A) werden fortlaufend vergeben und gelb markiert („bitte pruefen“). "
-    + "Vor STB-Abgabe gelb/rot klaeren oder „STB-Export vorbereiten“.</p>";
+  html += "<p class=\"field-hint\">Spalte C: grün=Datum gesetzt, gelb=mehrdeutig, rot=nicht gefunden, grau=kein Betrag. "
+    + "Fehlende Beleg-Nr. (A) werden fortlaufend vergeben und gelb markiert („bitte prüfen“). "
+    + "Gelbe und rote Zeilen vor der Weitergabe klären.</p>";
   const missing = data.beleg_auto_assigned || data.missing_beleg_nr || data.data_issues || [];
   if (missing.length) {
     html += "<details open><summary>Beleg-Nr. automatisch (" + missing.length
-      + ") – gelb = bitte pruefen</summary><ul>";
+      + ") – gelb = bitte prüfen</summary><ul>";
     missing.slice(0, 25).forEach(function (u) {
       const nr = u.beleg_nr != null && u.beleg_nr !== ""
         ? u.beleg_nr
@@ -1304,7 +1362,7 @@ async function bankCsvPreview() {
   const fd = new FormData();
   const info = appendBankFormCommon(fd);
   if (!info.hasUpload && !info.csvRel && !bankUploadKey) {
-    bankMatchShowMsg("Bitte CSV aus der Liste waehlen oder vom PC hochladen.", true);
+    bankMatchShowMsg("Bitte CSV aus der Liste wählen oder vom PC hochladen.", true);
     return;
   }
   try {
@@ -1336,30 +1394,30 @@ async function bankCsvMatch(dryRun) {
   const info = appendBankFormCommon(fd);
   fd.set("dry_run", dryRun ? "true" : "false");
   if (!info.excelRel) {
-    bankMatchShowMsg("Bitte Rechnungs-Excel aus der Liste waehlen.", true);
+    bankMatchShowMsg("Bitte Rechnungs-Excel aus der Liste wählen.", true);
     return;
   }
   if (!info.hasUpload && !info.csvRel && !bankUploadKey) {
-    bankMatchShowMsg("Bitte CSV aus der Liste waehlen oder vom PC hochladen.", true);
+    bankMatchShowMsg("Bitte CSV aus der Liste wählen oder vom PC hochladen.", true);
     return;
   }
   if (!dryRun) {
     if (!bankDryRunOk || !bankLastPreviewStats) {
-      bankMatchShowMsg("Bitte zuerst „Vorschau Matching“ ausfuehren und die Zaehler pruefen.", true);
+      bankMatchShowMsg("Bitte zuerst „Vorschau anzeigen“ wählen und das Ergebnis prüfen.", true);
       return;
     }
     const s = bankLastPreviewStats;
     const autoN = s.beleg_auto || s.ohne_beleg_nr || 0;
     let msg =
       "Zuordnung ins Excel schreiben?\n\n" +
-      "gefunden: " + (s.gefunden || 0) + " (C = Datum, gruen)\n" +
+      "gefunden: " + (s.gefunden || 0) + " (C = Datum, grün)\n" +
       "mehrdeutig: " + (s.mehrdeutig || 0) + " (C leer, gelb)\n" +
       "nicht gefunden: " + (s.nicht_gefunden || 0) + " (C leer, rot)\n" +
       "kein Betrag: " + (s.kein_betrag || 0) + " (C leer, grau)";
     if (autoN) {
       msg +=
         "\n\n" + autoN + " fehlende Beleg-Nr. werden fortlaufend vergeben\n" +
-        "und in Spalte A gelb markiert („bitte pruefen“).";
+        "und in Spalte A gelb markiert („bitte prüfen“).";
     }
     const ok = window.confirm(msg);
     if (!ok) return;
@@ -1384,20 +1442,20 @@ async function bankCsvMatch(dryRun) {
       setBankApplyEnabled(true);
       const autoN = (data.stats && (data.stats.beleg_auto || data.stats.ohne_beleg_nr)) || 0;
       const warn = autoN
-        ? " " + autoN + " Beleg-Nr. werden beim Schreiben automatisch vergeben (gelb = pruefen)."
+        ? " " + autoN + " Beleg-Nr. werden beim Schreiben automatisch vergeben (gelb = prüfen)."
         : "";
       bankMatchShowMsg(
-        "Vorschau fertig – bitte Zaehler pruefen. Danach „Zuordnung schreiben“ freigeschaltet." + warn,
+        "Vorschau fertig. Bitte prüfen, danach „In Excel übernehmen“ wählen." + warn,
         false
       );
     } else {
       invalidateBankDryRun();
       const belegMsg = data.beleg_assigned
-        ? " Beleg-Nr. vergeben: " + data.beleg_assigned + " (gelb = bitte pruefen)."
+        ? " Beleg-Nr. vergeben: " + data.beleg_assigned + " (gelb = bitte prüfen)."
         : "";
       bankMatchShowMsg(
         "Geschrieben. Excel-Updates: " + (data.excel_updated || 0) + "." + belegMsg +
-        " Vor STB-Abgabe gelb/rot klaeren oder STB-Export vorbereiten.",
+        " Gelbe und rote Zeilen vor der Weitergabe klären.",
         false
       );
     }
@@ -1410,14 +1468,15 @@ async function bankStbExport() {
   bankMatchShowMsg("");
   const excelRel = ($("bank-excel-select") && $("bank-excel-select").value) || bankExcelRelPath || "";
   if (!excelRel) {
-    bankMatchShowMsg("Bitte Rechnungs-Excel aus der Liste waehlen.", true);
+    bankMatchShowMsg("Bitte Rechnungs-Excel aus der Liste wählen.", true);
     return;
   }
   const ok = window.confirm(
-    "STB-Export vorbereiten?\n\n" +
-    "Entfernt Match-Farben und Kommentare an Spalte C,\n" +
-    "leert Match-Status und blendet die Spalte aus.\n" +
-    "Gefuellte Zahlungsdaten bleiben erhalten."
+    "Markierungen aus der Excel entfernen?\n\n" +
+    "Das ändert die Excel selbst: Farben und Kommentare beim Zahlungsdatum\n" +
+    "sowie der Match-Status werden entfernt. Zahlungsdaten bleiben erhalten.\n\n" +
+    "Für die Weitergabe ist das nicht nötig: „Paket erstellen“ entfernt\n" +
+    "die Markierungen nur in der Kopie."
   );
   if (!ok) return;
   try {
@@ -1426,11 +1485,11 @@ async function bankStbExport() {
     const res = await fetch("/api/bank-csv/stb-export", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
-      bankMatchShowMsg(data.error || "STB-Export fehlgeschlagen", true);
+      bankMatchShowMsg(data.error || "Markierungen konnten nicht entfernt werden", true);
       return;
     }
     bankMatchShowMsg(
-      "STB-Export fertig · C-Styles: " + (data.cleared_payment_styles || 0) +
+      "Markierungen entfernt · Zahlungsdatum: " + (data.cleared_payment_styles || 0) +
       " · Status geleert: " + (data.cleared_status || 0) +
       (data.status_column_hidden ? " · Match-Status ausgeblendet" : ""),
       false
