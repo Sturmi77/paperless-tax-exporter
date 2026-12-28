@@ -8,6 +8,7 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 ## [Unveröffentlicht]
 
 ### Hinzugefügt
+- Tag „Kommevent“ ist vorausgewählt (`DEFAULT_TAGS`). Fehlt er in der Auswahl, warnt Schritt 1
 - Hinweise in Schritt 3 (`/api/excel-review`): fehlende Beträge, KI-Beträge ohne Cent und mögliche Doppelbelege mit Zeilennummer. Die Excel wird dabei nicht geändert
 - Vorschau vor dem Export (`/api/preview`): neue Belege, fehlende PDFs, fehlende Beträge oder Absender
 - „Paket für Steuerberater“: ZIP aus der bearbeiteten Excel und den verlinkten PDFs, mit Prüfung aller Links

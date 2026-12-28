@@ -46,6 +46,9 @@ HYPERLINK_MODE    = os.environ.get("HYPERLINK_MODE", "cell").lower()
 # Issue #8: Spalte K mit kopierbarem UNC-Pfad (plain text) einblenden
 INCLUDE_TEXT_PATH = os.environ.get("INCLUDE_TEXT_PATH", "false").lower() == "true"
 APP_TITLE         = os.environ.get("APP_TITLE", "Steuerberater Export")
+# Vorausgewählte Tags, mit Komma getrennt. Leer = keine Vorauswahl
+DEFAULT_TAGS      = [t.strip() for t in os.environ.get("DEFAULT_TAGS", "Kommevent").split(",")
+                     if t.strip()]
 
 os.environ.setdefault("OLLAMA_URL",   OLLAMA_URL)
 os.environ.setdefault("OLLAMA_MODEL", OLLAMA_MODEL)
@@ -643,7 +646,7 @@ def index():
 @app.route("/api/tags")
 def api_tags():
     try:
-        return jsonify({"tags": get_all_tags()})
+        return jsonify({"tags": get_all_tags(), "default_tags": DEFAULT_TAGS})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

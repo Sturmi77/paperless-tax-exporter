@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 
 let allTags          = [];
+let defaultTags      = [];    // Namen aus DEFAULT_TAGS
 let allDoctypes      = [];
 let selectedTags     = new Set();
 let doctypeDropdown  = null;  // createChipDropdown Handle für Dokumenttypen
@@ -596,25 +597,27 @@ async function loadTags() {
     if (data.error) throw new Error(data.error);
 
     allTags = data.tags || [];
+    defaultTags = data.default_tags || [];
     renderTags();
-    updateInfo();
+    return true;
   } catch (err) {
     $("tag-loading").classList.add("hidden");
     $("tag-error").textContent = `Fehler beim Laden der Tags: ${err.message}`;
     $("tag-error").classList.remove("hidden");
+    return false;
   }
 }
 
 /** Startknöpfe erst freigeben, wenn die Vorauswahl steht – sonst ginge alles in den Export. */
 async function loadFilters() {
-  const [, typesOk] = await Promise.all([loadTags(), loadDocumentTypes()]);
-  filtersReady = typesOk;
-  if (typesOk) {
+  const [tagsOk, typesOk] = await Promise.all([loadTags(), loadDocumentTypes()]);
+  filtersReady = tagsOk && typesOk;
+  if (filtersReady) {
     enableButtons();
   } else {
-    // Der Grund steht bei den Dokumenttypen
+    // Der Grund steht beim jeweiligen Filter
     $("config-details").open = true;
-    setExportPreview("Export nicht möglich: Dokumenttypen konnten nicht geladen werden.", true);
+    setExportPreview("Export nicht möglich: Tags oder Dokumenttypen konnten nicht geladen werden.", true);
   }
   updateInfo();
 }
@@ -641,6 +644,19 @@ function disableButtons() {
 // tagDropdown-Handle für externen Zugriff (selectedTags sync)
 let tagDropdown = null;
 
+function isDefaultTag(tag) {
+  return defaultTags.some(name => name.toLowerCase() === tag.name.toLowerCase());
+}
+
+/** Fehlt ein vorgesehener Tag (entfernt oder umbenannt), kämen fremde Belege in die Excel. */
+function updateTagWarning() {
+  const active  = allTags.filter(t => selectedTags.has(t.id)).map(t => t.name.toLowerCase());
+  const missing = defaultTags.filter(name => !active.includes(name.toLowerCase()));
+  $("tag-warning").textContent = missing.length
+    ? `Achtung: Ohne den Tag „${missing.join("“, „")}“ werden auch andere Belege in die Excel übernommen.` : "";
+  $("tag-warning").classList.toggle("hidden", !missing.length);
+}
+
 function renderTags() {
   $('tag-loading').classList.add('hidden');
 
@@ -660,6 +676,7 @@ function renderTags() {
     loadingId:    'tag-loading',
     items:        allTags,
     placeholder:  'Tags wählen…',
+    initialIds:   allTags.filter(isDefaultTag).map(t => t.id),
     onSelectionChange: (ids) => {
       // selectedTags (globale Variable) synchron halten
       selectedTags = ids;
@@ -686,8 +703,9 @@ function updateInfo() {
   $("selected-info").textContent = [
     `${formatDate(from)} – ${formatDate(to)}`,
     names.length ? names.join(", ") : "alle Dokumenttypen",
-    selectedTags.size ? `${selectedTags.size} Tag(s)` : "",
+    allTags.filter(t => selectedTags.has(t.id)).map(t => t.name).join(", ") || "alle Tags",
   ].filter(Boolean).join(" · ");
+  updateTagWarning();
   schedulePreview();
 }
 
