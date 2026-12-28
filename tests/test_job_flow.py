@@ -120,3 +120,17 @@ def test_preview_reports_paperless_error(env, monkeypatch):
     monkeypatch.setattr(app_module, "get_documents", fail)
     res = _preview()
     assert res.status_code == 500 and res.get_json()["error"] == "Paperless weg"
+
+
+def test_tags_endpoint_names_the_default_tags(monkeypatch):
+    monkeypatch.setattr(app_module, "get_all_tags", lambda: [{"id": 3, "name": "Kommevent"}])
+    monkeypatch.setattr(app_module, "DEFAULT_TAGS", ["Kommevent"])
+    data = app_module.app.test_client().get("/api/tags").get_json()
+    assert data == {"tags": [{"id": 3, "name": "Kommevent"}], "default_tags": ["Kommevent"]}
+
+
+def test_preview_passes_selected_tags_to_paperless(env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(app_module, "get_documents", lambda *a: seen.append(a) or [])
+    app_module.app.test_client().post("/api/preview", json={**BODY, "tag_ids": [3]})
+    assert seen[0][2] == [3]

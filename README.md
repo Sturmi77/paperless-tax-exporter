@@ -135,6 +135,7 @@ sudo docker pull ghcr.io/sturmi77/paperless-tax-exporter:latest
 | `OUTPUT_DIR` | Ausgabepfad im Container | `/output` |
 | `WINDOWS_UNC_PATH` | UNC-Pfad für Excel-Hyperlinks (Fallback) | `\\SynologyDS923\downloads\steuerberater` |
 | `HYPERLINK_MODE` | `cell` = relativer Hyperlink (Standard); `unc` = absoluter UNC-Pfad | `cell` |
+| `DEFAULT_TAGS` | Vorausgewählte Tags, mit Komma getrennt (Belege müssen alle tragen). Leer = keine Vorauswahl | `Kommevent` |
 | `INCLUDE_TEXT_PATH` | `true` = Spalte K mit kopierbarem UNC-Pfad anzeigen | `false` |
 | `TZ` | Zeitzone | `Europe/Vienna` |
 
