@@ -1280,7 +1280,7 @@ function updateYearExcel() {
   $("bank-excel-select").value = $("stb-excel-select").value = yearExcelPath();
   bankExcelRelPath = $("bank-excel-select").value || null;
   $("stb-excel-file").value = "";
-  $("stb-package-result").classList.add("hidden");
+  resetStbResult();
   resetBankResult();
   renderExcelInfo();
 }
@@ -1684,11 +1684,22 @@ function initStbPackageUI() {
   $("btn-review-refresh").addEventListener("click", loadExcelLists);
   $("stb-excel-select").addEventListener("change", () => {
     $("stb-excel-file").value = "";  // die letzte Wahl gilt
+    resetStbResult();
     renderExcelInfo();
   });
-  $("stb-excel-file").addEventListener("change", renderExcelInfo);
+  $("stb-excel-file").addEventListener("change", () => {
+    resetStbResult();
+    renderExcelInfo();
+  });
   $("btn-stb-package").addEventListener("click", createStbPackage);
   loadExcelLists();
+}
+
+let stbSeq = 0;  // ein Paket nur zeigen, solange Jahr und Excel unverändert sind
+
+function resetStbResult() {
+  stbSeq++;
+  $("stb-package-result").classList.add("hidden");
 }
 
 function stbShow(lines, isError, link) {
@@ -1719,9 +1730,11 @@ async function createStbPackage() {
   const btn = $("btn-stb-package");
   btn.disabled = true;
   stbShow(["Paket wird erstellt…"]);
+  const seq = stbSeq;
   try {
     const res = await fetch("/api/stb-package", { method: "POST", body: fd });
     const d = await res.json();
+    if (seq !== stbSeq) return;
     if (!res.ok) throw new Error(d.error || "Paket fehlgeschlagen");
     const lines = [d.linked + " von " + d.rows + " Zeilen mit Beleg, " + d.pdf_count
       + " PDFs. Gespeichert unter " + d.rel_path];
@@ -1733,7 +1746,7 @@ async function createStbPackage() {
       "Zeile " + m.row + " · " + (m.beleg_nr || "–") + " · " + m.beschreibung + " (" + m.grund + ")"));
     stbShow(lines, false, "/api/stb-package/" + d.year + "/" + encodeURIComponent(d.name));
   } catch (err) {
-    stbShow([err.message], true);
+    if (seq === stbSeq) stbShow([err.message], true);
   } finally {
     btn.disabled = false;
   }
