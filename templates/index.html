@@ -31,12 +31,20 @@
 
     <main class="main">
 
-      <!-- Konfigurationscard -->
+      <!-- Das Jahr gilt für alle drei Schritte -->
+      <section class="card" id="year-card">
+        <div class="field-group">
+          <label class="field-label">Steuerjahr</label>
+          <div class="quick-years" id="quick-years"></div>
+        </div>
+      </section>
+
+      <!-- Schritt 1 -->
       <section class="card" id="config-card">
 
         <!-- Card-Titel + Hinweistext inline (Issue #12) -->
         <div class="card-title-row">
-          <h2 class="card-title">Belege holen</h2>
+          <h2 class="card-title"><span class="step-number">1</span>Belege holen</h2>
           <span class="card-title-hint">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>
@@ -46,12 +54,27 @@
           </span>
         </div>
 
-        <!-- 1. Schnellauswahl Kalenderjahr -->
-        <div class="field-group">
-          <label class="field-label">Jahr</label>
-          <div class="quick-years" id="quick-years"></div>
+        <!-- Vorschau und Hauptknopf -->
+        <p class="step-info" id="export-preview" aria-live="polite">Lade Auswahl…</p>
+        <div class="actions-export">
+
+          <!-- Primär: Vollständiger Export -->
+          <button class="btn btn-primary btn-export-primary" id="btn-both"
+                  aria-disabled="true" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+            <span><span id="btn-both-label">Belege holen</span><small>PDFs, Excel und fehlende Beträge aus den Belegen</small></span>
+          </button>
+
+          <div id="start-msg" class="error-msg hidden" role="alert"></div>
         </div>
 
+        <details class="tip-box options-box" id="config-details">
+          <summary class="tip-summary">Auswahl ändern
+            <span class="selected-info" id="selected-info" aria-live="polite" aria-atomic="true"></span>
+          </summary>
+          <div class="options-content">
         <!-- 2. Datumsbereich + Pill-Toggle -->
         <div class="field-row">
           <div class="field-group">
@@ -152,20 +175,9 @@
           <div class="subfolder-preview hidden" id="subfolder-preview" aria-live="polite"></div>
         </fieldset>
 
-        <!-- 5. Aktions-Buttons (Issue #12: Primär + Sekundär-Reihe) -->
         <div class="actions-export">
-
-          <!-- Primär: Vollständiger Export -->
-          <button class="btn btn-primary btn-export-primary" id="btn-both"
-                  aria-disabled="true" disabled>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <polygon points="5 3 19 12 5 21 5 3"/>
-            </svg>
-            <span>Vollständiger Export<small>PDFs, Excel und fehlende Beträge aus den Belegen</small></span>
-          </button>
-
           <!-- Sekundär-Reihe -->
-          <div class="actions-secondary-label">Weitere Optionen</div>
+          <div class="actions-secondary-label">Nur einen Teil ausführen</div>
           <div class="actions-secondary">
             <button class="btn btn-secondary" id="btn-stage1"
                     aria-disabled="true" disabled>
@@ -194,55 +206,21 @@
               <span>Beträge auslesen<small>Für die vorhandene Excel</small></span>
             </button>
           </div>
-
-          <div id="start-msg" class="error-msg hidden" role="alert"></div>
-          <span class="selected-info" id="selected-info" aria-live="polite" aria-atomic="true">
-            Datumsbereich wählen, um Export zu starten.
-          </span>
         </div>
-
-        <!-- 6. Tipp-Box -->
-        <details class="tip-box" id="tip-nachtrag">
-          <summary class="tip-summary">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="8" x2="12" y2="12"/>
-              <line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            Tipp: Nachträglich gescannte Belege hinzufügen
-          </summary>
-          <div class="tip-content">
-            <p>Jahresexport bereits abgeschlossen und eine vergessene Rechnung nachgescannt? Kein Neuexport nötig:</p>
-            <ol>
-              <li>Gleichen Datumsbereich wie beim Erstexport wählen</li>
-              <li><strong>PDFs &amp; Excel</strong> oder <strong>Vollständiger Export</strong> starten</li>
-              <li>Im Dialog <strong>„Nur neue hinzufügen"</strong> wählen</li>
-            </ol>
-            <p class="tip-result">Bereits vorhandene Belege werden übersprungen – nur neue Dokumente werden heruntergeladen und ans Excel angehängt.</p>
           </div>
         </details>
-
       </section>
 
-      <!-- Issue #25 / #28 / #29 / #34: Kontoauszug zuordnen -->
+      <!-- Schritt 2 (Issue #25 / #28 / #29 / #34) -->
       <section class="card" id="bank-match-card">
         <div class="card-title-row">
-          <h2 class="card-title">Kontoauszug zuordnen</h2>
+          <h2 class="card-title"><span class="step-number">2</span>Kontoauszug abgleichen</h2>
           <span class="card-title-hint">
             Trägt das Zahlungsdatum aus dem Kontoauszug in die Excel ein
           </span>
         </div>
 
-        <div class="field-group">
-          <label class="field-label" for="bank-excel-select">Rechnungs-Excel</label>
-          <div class="bank-file-row">
-            <select class="input" id="bank-excel-select" aria-label="Excel aus Ausgabeordner">
-              <option value="">– Excel laden… –</option>
-            </select>
-            <button type="button" class="btn btn-secondary" id="btn-bank-excel-refresh" title="Liste aktualisieren">Aktualisieren</button>
-          </div>
-          <p class="field-hint">Berücksichtigt alle Zeilen ohne Zahlungsdatum, auch in Excel ausgeblendete</p>
-        </div>
+        <p class="step-info" id="bank-excel-info" aria-live="polite">Lade…</p>
 
         <div class="field-group">
           <label class="field-label" for="bank-csv-select">Kontoauszug (CSV)</label>
@@ -265,6 +243,28 @@
           </div>
         </div>
 
+        <div class="actions step-actions">
+          <button class="btn btn-primary" id="btn-bank-dryrun" type="button">Vorschau anzeigen</button>
+          <button class="btn btn-primary hidden" id="btn-bank-apply" type="button" disabled title="Zuerst Vorschau anzeigen">In Excel übernehmen</button>
+        </div>
+
+        <div id="bank-match-msg" class="error-msg hidden" role="alert" style="margin-top:10px;"></div>
+        <div id="bank-match-result" class="bank-match-result hidden" aria-live="polite"></div>
+
+        <details class="tip-box options-box" id="bank-details">
+          <summary class="tip-summary">Auswahl ändern</summary>
+          <div class="options-content">
+        <div class="field-group">
+          <label class="field-label" for="bank-excel-select">Rechnungs-Excel</label>
+          <div class="bank-file-row">
+            <select class="input" id="bank-excel-select" aria-label="Excel aus Ausgabeordner">
+              <option value="">– Excel laden… –</option>
+            </select>
+            <button type="button" class="btn btn-secondary" id="btn-bank-excel-refresh" title="Liste aktualisieren">Aktualisieren</button>
+          </div>
+          <p class="field-hint">Berücksichtigt alle Zeilen ohne Zahlungsdatum, auch in Excel ausgeblendete</p>
+        </div>
+
         <div class="bank-match-options">
           <label class="check-label">
             <input type="checkbox" id="bank-debits-only" checked/>
@@ -276,22 +276,30 @@
           </label>
         </div>
 
-        <div class="actions actions-secondary" style="margin-top:12px;">
+          <div class="actions actions-secondary" style="margin-top:12px;">
           <button class="btn btn-secondary" id="btn-bank-preview" type="button">CSV prüfen</button>
-          <button class="btn btn-secondary" id="btn-bank-dryrun" type="button">Vorschau anzeigen</button>
-          <button class="btn btn-primary" id="btn-bank-apply" type="button" disabled title="Zuerst Vorschau anzeigen">In Excel übernehmen</button>
           <button class="btn btn-secondary" id="btn-bank-stb-export" type="button" title="Entfernt Farben und Match-Status aus der Excel selbst">Markierungen entfernen</button>
-        </div>
-
-        <div id="bank-match-msg" class="error-msg hidden" role="alert" style="margin-top:10px;"></div>
-        <div id="bank-match-result" class="bank-match-result hidden" aria-live="polite"></div>
+          </div>
+          </div>
+        </details>
       </section>
 
+      <!-- Schritt 3 -->
       <section class="card" id="stb-package-card">
         <div class="card-title-row">
-          <h2 class="card-title">Paket für Steuerberater</h2>
+          <h2 class="card-title"><span class="step-number">3</span>Paket für Steuerberater</h2>
           <span class="card-title-hint">ZIP mit Excel und allen verlinkten Belegen</span>
         </div>
+        <p class="step-info" id="stb-excel-info" aria-live="polite">Lade…</p>
+
+        <div class="actions step-actions">
+          <button class="btn btn-primary" id="btn-stb-package" type="button">Paket erstellen</button>
+        </div>
+        <div id="stb-package-result" class="bank-match-result hidden" aria-live="polite"></div>
+
+        <details class="tip-box options-box" id="stb-details">
+          <summary class="tip-summary">Andere Excel verwenden</summary>
+          <div class="options-content">
         <div class="field-group">
           <label class="field-label" for="stb-excel-select">Rechnungs-Excel</label>
           <div class="bank-file-row">
@@ -306,10 +314,8 @@
             <input type="file" id="stb-excel-file" accept=".xlsx"/>
           </div>
         </div>
-        <div class="actions actions-secondary" style="margin-top:12px;">
-          <button class="btn btn-primary" id="btn-stb-package" type="button">Paket erstellen</button>
-        </div>
-        <div id="stb-package-result" class="bank-match-result hidden" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <!-- Job-Fortschritt -->
@@ -473,18 +479,12 @@
         </svg>
       </div>
       <h3 class="modal-title" id="overwrite-modal-title">Dateien bereits vorhanden</h3>
-      <p class="modal-text">Für diesen Zeitraum existieren bereits exportierte Dateien:</p>
+      <p class="modal-text">Für dieses Jahr gibt es Belege, aber keine Excel:</p>
       <ul class="modal-details" id="overwrite-details"></ul>
-      <p class="modal-text modal-text-warn">Bestehende Excel-Dateien werden nicht überschrieben – manuelle Einträge bleiben erhalten.</p>
+      <p class="modal-text modal-text-warn">Der Export lädt fehlende PDFs und legt die Excel neu an.</p>
       <div class="modal-actions">
         <button class="btn btn-secondary" id="btn-overwrite-cancel">Abbrechen</button>
-        <button class="btn btn-primary" id="btn-overwrite-append">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-          Nur neue hinzufügen
-        </button>
-        <button class="btn btn-danger btn-modal-danger hidden" id="btn-overwrite-confirm">Fortfahren</button>
+        <button class="btn btn-primary" id="btn-overwrite-confirm">Fortfahren</button>
       </div>
     </div>
   </div>

@@ -8,12 +8,15 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 ## [Unveröffentlicht]
 
 ### Hinzugefügt
+- Vorschau vor dem Export (`/api/preview`): neue Belege, fehlende PDFs, fehlende Beträge oder Absender
 - „Paket für Steuerberater“: ZIP aus der bearbeiteten Excel und den verlinkten PDFs, mit Prüfung aller Links
 - Fehlende Links werden beim nächsten Lauf mit PDF-Download nachgetragen (z. B. nach „Nur Excel“)
 - Orange markierte OCR-Beträge: Zahl steht im Text ohne Kommastellen und ist besonders zu prüfen
 - Mögliche Doppelbelege (gleicher Absender, Datum und Betrag) werden nach der OCR-Analyse in Spalte A markiert
 
 ### Geändert
+- Oberfläche in drei Schritten pro Steuerjahr. Die Excel des Jahres ist in Schritt 2 und 3 vorausgewählt, Spezialfunktionen stehen unter „Auswahl ändern“
+- „Vollständiger Export“ heißt „Belege holen“. Der Dialog bei vorhandener Excel entfällt, sie wird weiterhin nur ergänzt
 - Dokumenttyp „Rechnungen“ ist vorausgewählt. Ohne Auswahl warnt die Oberfläche, dass alle Dokumente übernommen werden
 - „Keine neuen Belege“ gilt nicht mehr als Fehler, „Vollständiger Export“ liest danach trotzdem fehlende Beträge aus
 - Verständlichere Texte, höherer Kontrast, „STB-Export vorbereiten“ heißt „Markierungen entfernen“ und „OCR-Analyse“ heißt „Beträge auslesen“
