@@ -251,6 +251,69 @@ def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
     return added, upgraded
 
 
+def _duplicate_rows(ws, sender_col=5, date_col=2, amount_col=8) -> list:
+    """Gruppen von Zeilen mit gleichem Absender, Datum und Betrag."""
+    groups = {}
+    for row in range(5, ws.max_row + 1):
+        sender  = " ".join(str(ws.cell(row=row, column=sender_col).value or "").split()).casefold()
+        created = _parse_excel_date(ws.cell(row=row, column=date_col).value)
+        amount  = _cell_as_float(ws.cell(row=row, column=amount_col).value)
+        if sender and created and amount:
+            groups.setdefault((sender, created, round(amount, 2)), []).append(row)
+    return [rows for rows in groups.values() if len(rows) > 1]
+
+
+def review_excel(excel_path) -> dict:
+    """
+    Sucht Zeilen, die vor der Weitergabe zu prüfen sind. Ändert nichts.
+
+    Rückgabe: {"rows": Anzahl Belegzeilen,
+               "missing": ohne Betrag oder mit Text statt Zahl,
+               "whole": KI-Beträge ohne Nachkommastellen,
+               "duplicates": Gruppen mit gleichem Absender, Datum und Betrag}
+    Den KI-Hinweis trägt der Kommentar der Zelle. Wer ihn nach dem Prüfen
+    löscht, bekommt die Zeile nicht mehr gemeldet.
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    header = _header_map(ws)
+    col = {key: header.get(name, default) for key, name, default in (
+        ("beleg_nr", "beleg-nr.", 1), ("datum", "re-dat", 2), ("absender", "absender", 5),
+        ("beschreibung", "beschreibung", 6), ("betrag", "rechnungssumme", 8),
+        ("voll", "rechnungs- summe inkl. privatanteil", 9))}
+
+    def value(row, key):
+        return ws.cell(row=row, column=col[key]).value
+
+    def entry(row):
+        created, amount = _parse_excel_date(value(row, "datum")), value(row, "betrag")
+        return {
+            "row": row,
+            "datum": created.strftime("%d.%m.%Y") if created else "",
+            "betrag": amount if isinstance(amount, (int, float)) else None,
+            **{key: str(value(row, key) or "").strip()
+               for key in ("beleg_nr", "absender", "beschreibung")},
+        }
+
+    rows, missing, whole = 0, [], []
+    for row in range(5, ws.max_row + 1):
+        amount, full = value(row, "betrag"), value(row, "voll")
+        if all(_cell_is_blank(value(row, key)) for key in col):
+            continue
+        rows += 1
+        is_text = isinstance(amount, str) and amount.strip() and not amount.strip().startswith("=")
+        if is_text or (_cell_is_blank(amount) and _cell_is_blank(full)):
+            missing.append({**entry(row), "text": amount.strip() if is_text else ""})
+        elif isinstance(amount, (int, float)) and amount and float(amount).is_integer():
+            comment = ws.cell(row=row, column=col["betrag"]).comment
+            if comment and comment.text.startswith(OCR_COMMENT):
+                whole.append(entry(row))
+    duplicates = [[entry(row) for row in group] for group in _duplicate_rows(
+        ws, col["absender"], col["datum"], col["betrag"])]
+    wb.close()
+    return {"rows": rows, "missing": missing, "whole": whole, "duplicates": duplicates}
+
+
 def mark_possible_duplicates(excel_path) -> list:
     """
     Markiert Zeilen mit gleichem Absender, Datum und Betrag in Spalte A.
@@ -261,14 +324,7 @@ def mark_possible_duplicates(excel_path) -> list:
     """
     wb = openpyxl.load_workbook(excel_path)
     ws = _get_invoice_sheet(wb)
-    groups = {}
-    for row in range(5, ws.max_row + 1):
-        sender  = " ".join(str(ws.cell(row=row, column=5).value or "").split()).casefold()
-        created = _parse_excel_date(ws.cell(row=row, column=2).value)
-        amount  = _cell_as_float(ws.cell(row=row, column=8).value)
-        if sender and created and amount:
-            groups.setdefault((sender, created, round(amount, 2)), []).append(row)
-    groups = [rows for rows in groups.values() if len(rows) > 1]
+    groups = _duplicate_rows(ws)
 
     texts = {}
     for rows in groups:

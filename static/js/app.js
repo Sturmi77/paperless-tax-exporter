@@ -752,8 +752,9 @@ function previewText(d, year) {
   const parts = [d.new
     ? `${d.new} ${d.new === 1 ? "neuer Beleg" : "neue Belege"}. Deine Excel bleibt erhalten und wird nur ergänzt.`
     : `Keine neuen Belege, alle ${d.found} stehen in der Excel.`];
-  if (d.without_pdf) parts.push(`Bei ${d.without_pdf} fehlt noch das PDF.`);
-  if (d.incomplete)  parts.push(`Bei ${d.incomplete} fehlen Betrag oder Absender.`);
+  const at = n => `Bei ${n} ${n === 1 ? "Beleg" : "Belegen"} fehlt`;
+  if (d.without_pdf) parts.push(`${at(d.without_pdf)} noch das PDF.`);
+  if (d.incomplete)  parts.push(`${at(d.incomplete)} der Betrag oder der Absender.`);
   return parts.join(" ");
 }
 
@@ -1297,6 +1298,7 @@ function renderExcelInfo() {
   };
   show("bank-excel-info", $("bank-excel-select").value);
   show("stb-excel-info", $("stb-excel-select").value, $("stb-excel-file").files[0]);
+  loadExcelReview();
 }
 
 function formatTimestamp(seconds) {
@@ -1606,9 +1608,80 @@ async function bankStbExport() {
   }
 }
 
+// --- Hinweise zur Excel aus Schritt 3 ------------------------------------
+let reviewSeq = 0;  // nur die Antwort auf die letzte Anfrage zählt
+
+function appendStbExcel(fd) {
+  const file = $("stb-excel-file").files[0];
+  const rel  = $("stb-excel-select").value;
+  if (file) fd.append("excel_file", file);
+  else if (rel) fd.append("excel_rel_path", rel);
+  return !!(file || rel);
+}
+
+async function loadExcelReview() {
+  const seq = ++reviewSeq;
+  const fd  = new FormData();
+  const box = $("excel-review");
+  if (!appendStbExcel(fd)) {
+    box.classList.add("hidden");
+    return;
+  }
+  const content = $("excel-review-content");
+  content.textContent = "Excel wird geprüft…";
+  box.classList.remove("hidden");
+  try {
+    const res  = await fetch("/api/excel-review", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (seq === reviewSeq) content.replaceChildren(...reviewNodes(data));
+  } catch (err) {
+    if (seq === reviewSeq) content.textContent = `Prüfung nicht möglich: ${err.message}`;
+  }
+}
+
+function reviewNodes(d) {
+  const line = e => [`Zeile ${e.row}`, e.beleg_nr && `Beleg ${e.beleg_nr}`, e.datum,
+    e.absender, e.beschreibung,
+    e.betrag != null && e.betrag.toLocaleString("de-AT", { style: "currency", currency: "EUR" }),
+    e.text && `„${e.text}“ ist Text und zählt nicht in der Summe`].filter(Boolean).join(" · ");
+  const paragraph = text => {
+    const p = document.createElement("p");
+    p.textContent = text;
+    return p;
+  };
+  const group = (count, title, hint, lines) => {
+    if (!count) return null;
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `${count} ${title}`;
+    const list = document.createElement("ul");
+    lines.forEach(text => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      list.appendChild(li);
+    });
+    details.append(summary, paragraph(hint), list);
+    return details;
+  };
+  const groups = [
+    group(d.missing.length, "ohne gültigen Betrag",
+      "In der Spalte „Rechnungssumme“ fehlt eine Zahl.", d.missing.map(line)),
+    group(d.whole.length, "mit möglicher falscher Kommastelle",
+      "Von der KI gelesene Beträge ohne Cent. Stimmt der Betrag, den Kommentar in der Zelle löschen.",
+      d.whole.map(line)),
+    group(d.duplicates.length, d.duplicates.length === 1 ? "möglicher Doppelbeleg" : "mögliche Doppelbelege",
+      "Gleicher Absender, gleiches Datum und gleicher Betrag. Alle Zeilen zählen in der Summe.",
+      d.duplicates.map(rows => rows.map(line).join("  =  "))),
+  ].filter(Boolean);
+  if (!groups.length) return [paragraph(`${d.rows} Belege geprüft: keine fehlenden Beträge und keine Doppelten gefunden.`)];
+  return [paragraph("Vor der Weitergabe prüfen und in der Excel korrigieren:"), ...groups];
+}
+
 // --- Paket für Steuerberater --------------------------------------------
 function initStbPackageUI() {
   $("btn-stb-refresh").addEventListener("click", loadExcelLists);
+  $("btn-review-refresh").addEventListener("click", loadExcelLists);
   $("stb-excel-select").addEventListener("change", () => {
     $("stb-excel-file").value = "";  // die letzte Wahl gilt
     renderExcelInfo();
@@ -1638,9 +1711,8 @@ function stbShow(lines, isError, link) {
 }
 
 async function createStbPackage() {
-  const file = $("stb-excel-file").files[0];
-  const rel = $("stb-excel-select").value;
-  if (!file && !rel) {
+  const fd = new FormData();
+  if (!appendStbExcel(fd)) {
     stbShow(["Für dieses Jahr gibt es noch keine Excel. Zuerst Schritt 1 ausführen."], true);
     return;
   }
@@ -1648,9 +1720,6 @@ async function createStbPackage() {
   btn.disabled = true;
   stbShow(["Paket wird erstellt…"]);
   try {
-    const fd = new FormData();
-    if (file) fd.append("excel_file", file);
-    else fd.append("excel_rel_path", rel);
     const res = await fetch("/api/stb-package", { method: "POST", body: fd });
     const d = await res.json();
     if (!res.ok) throw new Error(d.error || "Paket fehlgeschlagen");
