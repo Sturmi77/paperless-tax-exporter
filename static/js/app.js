@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 
 let allTags          = [];
+let allDoctypes      = [];
 let selectedTags     = new Set();
 let doctypeDropdown  = null;  // createChipDropdown Handle für Dokumenttypen
 let pollTimer    = null;   // setTimeout-Handle (ersetzt setInterval)
@@ -63,6 +64,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.setAttribute('aria-pressed', 'true');
     btn.setAttribute('tabindex', '0');
     updateDateToggleHint();
+    updateInfo();
   }
   // Nur aktiven Pill im Tab-Pfad (roving tabindex)
   pillBtns.forEach(b => b.setAttribute('tabindex', b.classList.contains('pill-active') ? '0' : '-1'));
@@ -541,6 +543,7 @@ async function loadDocumentTypes() {
     if (data.error) throw new Error(data.error);
 
     const types = data.document_types || [];
+    allDoctypes = types;
     if (types.length === 0) {
       // Keine Typen vorhanden – Lade-Spinner ausblenden, kein Fehler
       $('doctype-loading').classList.add('hidden');
@@ -606,7 +609,13 @@ async function loadTags() {
 async function loadFilters() {
   const [, typesOk] = await Promise.all([loadTags(), loadDocumentTypes()]);
   filtersReady = typesOk;
-  if (typesOk) enableButtons();
+  if (typesOk) {
+    enableButtons();
+  } else {
+    // Der Grund steht bei den Dokumenttypen
+    $("config-details").open = true;
+    setExportPreview("Export nicht möglich: Dokumenttypen konnten nicht geladen werden.", true);
+  }
   updateInfo();
 }
 
@@ -662,23 +671,90 @@ function renderTags() {
   selectedTags = tagDropdown.selectedIds;
 }
 
-// --- Info-Text ---------------------------------------------------------
+// --- Info-Text und Vorschau --------------------------------------------
 function updateInfo() {
   const from = $("date-from").value;
   const to   = $("date-to").value;
-  const info = $("selected-info");
+  updateYearExcel();
   if (!from || !to) {
-    // F3: erklärender Initialtext warum Buttons inaktiv sind
-    info.textContent = "Datumsbereich wählen, um Export zu starten.";
+    $("selected-info").textContent = "Bitte Zeitraum wählen";
+    setExportPreview("Bitte unter „Auswahl ändern“ einen Zeitraum wählen.", true);
     return;
   }
-  const tagText = selectedTags.size > 0
-    ? `${selectedTags.size} Tag(s) ausgewählt`
-    : "alle Tags";
-  const doctypeText = (doctypeDropdown && doctypeDropdown.selectedIds.size > 0)
-    ? ` · ${doctypeDropdown.selectedIds.size} Dokumenttyp(en)`
-    : " · alle Dokumenttypen";
-  info.textContent = `${formatDate(from)} – ${formatDate(to)} · ${tagText}${doctypeText}`;
+  const names = doctypeDropdown
+    ? allDoctypes.filter(t => doctypeDropdown.selectedIds.has(t.id)).map(t => t.name) : [];
+  $("selected-info").textContent = [
+    `${formatDate(from)} – ${formatDate(to)}`,
+    names.length ? names.join(", ") : "alle Dokumenttypen",
+    selectedTags.size ? `${selectedTags.size} Tag(s)` : "",
+  ].filter(Boolean).join(" · ");
+  schedulePreview();
+}
+
+/** Auswahl aus Schritt 1, für Vorschau und Export gleich. */
+function getSelection() {
+  const from = $("date-from").value;
+  return {
+    date_from: from, date_to: $("date-to").value,
+    date_field:        getDateField(),
+    tag_ids:           Array.from(selectedTags),
+    document_type_ids: doctypeDropdown ? Array.from(doctypeDropdown.selectedIds) : [],
+    year_label:        from.slice(0, 4),
+  };
+}
+
+let previewTimer = null;
+let previewSeq   = 0;  // nur die Antwort auf die letzte Anfrage zählt
+
+function setExportPreview(text, isWarning = false) {
+  clearTimeout(previewTimer);
+  previewSeq++;
+  $("export-preview").textContent = text;
+  $("export-preview").classList.toggle("step-info-warn", isWarning);
+  $("btn-both-label").textContent = "Belege holen";
+}
+
+function schedulePreview() {
+  if (!filtersReady) return;
+  setExportPreview("Suche Belege in Paperless…");
+  previewTimer = setTimeout(loadPreview, 400);
+}
+
+async function loadPreview() {
+  const seq = previewSeq;
+  const selection = getSelection();
+  let data;
+  try {
+    const res = await fetch("/api/preview", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify(selection),
+    });
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  } catch (err) {
+    if (seq === previewSeq) setExportPreview(`Vorschau nicht möglich: ${err.message}`, true);
+    return;
+  }
+  if (seq !== previewSeq) return;
+  setExportPreview(previewText(data, selection.year_label), data.found === 0);
+  if (data.new) {
+    $("btn-both-label").textContent = data.new === 1
+      ? "1 neuen Beleg holen" : `${data.new} neue Belege holen`;
+  }
+}
+
+function previewText(d, year) {
+  if (!d.found) return "Keine passenden Belege in Paperless gefunden.";
+  if (!d.excel_exists) {
+    return `${d.found} ${d.found === 1 ? "Beleg" : "Belege"} gefunden. Für ${year} wird eine neue Excel angelegt.`;
+  }
+  const parts = [d.new
+    ? `${d.new} ${d.new === 1 ? "neuer Beleg" : "neue Belege"}. Deine Excel bleibt erhalten und wird nur ergänzt.`
+    : `Keine neuen Belege, alle ${d.found} stehen in der Excel.`];
+  if (d.without_pdf) parts.push(`Bei ${d.without_pdf} fehlt noch das PDF.`);
+  if (d.incomplete)  parts.push(`Bei ${d.incomplete} fehlen Betrag oder Absender.`);
+  return parts.join(" ");
 }
 
 function formatDate(iso) {
@@ -711,61 +787,20 @@ async function checkExistsAndConfirm(yearLabel, mode) {
     return true; // Bei Fehler einfach fortfahren (Server schützt Excel zusätzlich)
   }
 
-  if (!data.excel_exists && !data.pdfs_exist) return true;
+  // Vorhandene Excel: Der Server hängt nur an, die Vorschau zeigt das bereits.
+  if (data.excel_exists) return "append";
+  if (!data.pdfs_exist) return true;
 
-  let details = "";
-  if (data.excel_exists) {
-    details += `<li>Excel-Datei: <strong>Rechnungsaufstellung_${yearLabel}.xlsx</strong> `
-      + `<em>(wird erhalten – nur Anhängen möglich)</em></li>`;
-  }
-  if (data.pdfs_exist) {
-    details += `<li>PDF-Ordner: <strong>Belege/</strong> (${data.pdf_count} Dateien)</li>`;
-  }
-
-  $("overwrite-details").innerHTML = details;
-  const warn = document.querySelector("#overwrite-modal .modal-text-warn");
-  const btnOverwrite = $("btn-overwrite-confirm");
-  const btnAppend = $("btn-overwrite-append");
-  const title = $("overwrite-modal-title");
-
-  if (data.excel_exists) {
-    // Excel mit manuellem Aufwand: kein Überschreiben anbieten
-    if (title) title.textContent = "Excel bereits vorhanden";
-    if (warn) {
-      warn.textContent = "Die bestehende Excel-Datei wird nicht überschrieben "
-        + "(Zahlungsdaten, Matching, manuelle Einträge bleiben erhalten). "
-        + "Neue Belege können angehängt werden.";
-    }
-    if (btnOverwrite) btnOverwrite.classList.add("hidden");
-    if (btnAppend) btnAppend.classList.remove("hidden");
-  } else {
-    // Nur PDFs – Excel neu anlegbar
-    if (title) title.textContent = "Dateien bereits vorhanden";
-    if (warn) {
-      warn.textContent = "PDF-Ordner existiert bereits. Fortfahren lädt ggf. erneut herunter "
-        + "und legt die Excel neu an.";
-    }
-    if (btnOverwrite) {
-      btnOverwrite.classList.remove("hidden");
-      btnOverwrite.textContent = "Fortfahren";
-    }
-    if (btnAppend) btnAppend.classList.add("hidden");
-  }
-
+  $("overwrite-details").innerHTML = `<li>PDF-Ordner: <strong>Belege/</strong> (${data.pdf_count} Dateien)</li>`;
   const modal = $("overwrite-modal");
   modal.classList.remove("hidden");
-  setTimeout(() => {
-    const focusBtn = data.excel_exists ? $("btn-overwrite-append") : $("btn-overwrite-cancel");
-    if (focusBtn) focusBtn.focus();
-  }, 50);
+  setTimeout(() => $("btn-overwrite-cancel").focus(), 50);
 
   return new Promise(resolve => {
     function closeModal(result) {
       modal.classList.add("hidden");
       document.removeEventListener("keydown", escHandler);
       modal.removeEventListener("click", backdropHandler);
-      // Excel existiert → „Fortfahren“/true wird zu Append erzwungen
-      if (data.excel_exists && result === true) result = "append";
       resolve(result);
     }
 
@@ -779,7 +814,6 @@ async function checkExistsAndConfirm(yearLabel, mode) {
     }
     modal.addEventListener("click", backdropHandler);
 
-    $("btn-overwrite-append").onclick  = () => closeModal("append");
     $("btn-overwrite-confirm").onclick = () => closeModal(true);
     $("btn-overwrite-cancel").onclick  = () => closeModal(false);
   });
@@ -794,11 +828,8 @@ async function startExport(mode) {
     return;
   }
 
-  const tagIds          = Array.from(selectedTags);
-  const tagNames        = tagIds.map(id => { const t = allTags.find(t => t.id === id); return t ? t.name : String(id); });
-  const doctypeIds      = doctypeDropdown ? Array.from(doctypeDropdown.selectedIds) : [];
-  const yearLabel       = from.slice(0, 4);
-  const dateField       = getDateField();
+  const selection       = getSelection();
+  const tagNames        = selection.tag_ids.map(id => { const t = allTags.find(t => t.id === id); return t ? t.name : String(id); });
   const subfolder       = getSubfolder();
 
   // Clientseitige Subfolder-Validierung (Issue #9 / #12):
@@ -809,8 +840,8 @@ async function startExport(mode) {
     return;
   }
 
-  // Issue #4: Überschreib-Prüfung (false=Abbrechen, true=Überschreiben, "append"=Nur neue)
-  const confirmed = await checkExistsAndConfirm(yearLabel, mode);
+  // Issue #4: false = Abbrechen, true = neue Excel, "append" = vorhandene Excel ergänzen
+  const confirmed = await checkExistsAndConfirm(selection.year_label, mode);
   if (confirmed === false) return;
 
 
@@ -830,12 +861,8 @@ async function startExport(mode) {
       method:  "POST",
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({
-        date_from: from, date_to: to,
-        date_field:  dateField,
-        tag_ids: tagIds, tag_names: tagNames,
-        document_type_ids: doctypeIds,
-        subfolder,
-        year_label: yearLabel, mode,
+        ...selection, tag_names: tagNames,
+        subfolder, mode,
         append_mode: appendMode,
       }),
     });
@@ -873,7 +900,7 @@ async function resumeRunningJob() {
   } catch { /* checkConnection zeigt Verbindungsfehler */ }
 }
 
-const OVERVIEW_CARDS = ["config-card", "bank-match-card", "stb-package-card"];
+const OVERVIEW_CARDS = ["year-card", "config-card", "bank-match-card", "stb-package-card"];
 
 function setProgressMsg(text, type = "info") {
   const el = $("progress-msg");
@@ -1130,8 +1157,7 @@ function resetUI() {
   $("progress-card").classList.add("hidden");
   OVERVIEW_CARDS.forEach(id => $(id).classList.remove("hidden"));
   $("start-msg").classList.add("hidden");
-  loadBankFileList("xlsx");
-  loadStbExcelList();
+  loadExcelLists();
   $("progress-bar").style.width      = "0%";
   $("progress-bar").style.background = "var(--primary)";
   $("progress-bar").className        = "progress-bar";
@@ -1143,6 +1169,7 @@ function resetUI() {
   $("btn-cancel").classList.add("hidden");
   lastLogCount = 0;
   if (filtersReady) enableButtons();
+  updateInfo();
 }
 
 // --- Issue #25 / #28 / #29 / #34: Kontoauszug-Matching ----------------
@@ -1157,6 +1184,10 @@ function setBankApplyEnabled(enabled) {
   const ba = $("btn-bank-apply");
   if (!ba) return;
   ba.disabled = !enabled;
+  // Immer nur ein Hauptknopf: erst Vorschau, danach Übernehmen
+  ba.classList.toggle("hidden", !enabled);
+  $("btn-bank-dryrun").classList.toggle("btn-primary", !enabled);
+  $("btn-bank-dryrun").classList.toggle("btn-secondary", enabled);
   ba.title = enabled
     ? "Vorschau geprüft – Zuordnung ins Excel schreiben"
     : "Zuerst Vorschau anzeigen";
@@ -1185,7 +1216,8 @@ function initBankMatchUI() {
   if (excelSel) {
     excelSel.addEventListener("change", function () {
       bankExcelRelPath = excelSel.value || null;
-      invalidateBankDryRun();
+      resetBankResult();
+      renderExcelInfo();
     });
   }
   if (csvSel) {
@@ -1218,20 +1250,94 @@ function initBankMatchUI() {
 
   const re = $("btn-bank-excel-refresh");
   const rc = $("btn-bank-csv-refresh");
-  if (re) re.addEventListener("click", () => loadBankFileList("xlsx"));
+  if (re) re.addEventListener("click", loadExcelLists);
   if (rc) rc.addEventListener("click", () => loadBankFileList("csv"));
-  loadBankFileList("xlsx");
   loadBankFileList("csv");
 }
 
+// --- Excel des gewählten Jahres für Schritt 2 und 3 -----------------------
+let excelFiles = null;   // null = noch nicht geladen
+let excelYear  = null;   // Jahr, für das die Auswahl zuletzt gesetzt wurde
+
+function resetBankResult() {
+  invalidateBankDryRun();
+  bankMatchShowMsg("");
+  $("bank-match-result").classList.add("hidden");
+}
+
+function yearExcelPath() {
+  const year = $("date-from").value.slice(0, 4);
+  const path = `${year}/Rechnungsaufstellung_${year}.xlsx`;
+  return (excelFiles || []).some(f => f.rel_path === path) ? path : "";
+}
+
+/** Bei einem Jahreswechsel gelten Schritt 2 und 3 für die Excel dieses Jahres. */
+function updateYearExcel() {
+  const year = $("date-from").value.slice(0, 4);
+  if (!excelFiles || year === excelYear) return;
+  excelYear = year;
+  $("bank-excel-select").value = $("stb-excel-select").value = yearExcelPath();
+  bankExcelRelPath = $("bank-excel-select").value || null;
+  $("stb-excel-file").value = "";
+  $("stb-package-result").classList.add("hidden");
+  resetBankResult();
+  renderExcelInfo();
+}
+
+function renderExcelInfo() {
+  const year = $("date-from").value.slice(0, 4);
+  const show = (id, rel, upload) => {
+    const file = (excelFiles || []).find(f => f.rel_path === rel);
+    const el = $(id);
+    el.textContent = upload ? `Excel vom PC: ${upload.name}`
+      : file ? `Excel: ${file.rel_path}, gespeichert am ${formatTimestamp(file.mtime)}`
+      : yearExcelPath() ? "Keine Excel gewählt."
+      : `Für ${year || "dieses Jahr"} gibt es noch keine Excel. Zuerst Schritt 1 ausführen.`;
+    el.classList.toggle("step-info-warn", !upload && !file);
+  };
+  show("bank-excel-info", $("bank-excel-select").value);
+  show("stb-excel-info", $("stb-excel-select").value, $("stb-excel-file").files[0]);
+}
+
+function formatTimestamp(seconds) {
+  return new Date(seconds * 1000).toLocaleString("de-AT", { dateStyle: "medium", timeStyle: "short" });
+}
+
+async function loadExcelLists() {
+  const selects = [$("bank-excel-select"), $("stb-excel-select")];
+  try {
+    const res = await fetch("/api/bank-csv/files?type=xlsx");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Dateiliste fehlgeschlagen");
+    excelFiles = data.files || [];
+  } catch (err) {
+    ["bank-excel-info", "stb-excel-info"].forEach(id => {
+      $(id).textContent = "Dateiliste nicht verfügbar: " + err.message;
+      $(id).classList.add("step-info-warn");
+    });
+    return;
+  }
+  selects.forEach(sel => {
+    const prev = sel.value;
+    sel.replaceChildren(new Option("– Excel wählen –", ""));
+    excelFiles.forEach(f => sel.appendChild(new Option(f.rel_path, f.rel_path)));
+    sel.value = excelFiles.some(f => f.rel_path === prev) ? prev : yearExcelPath();
+  });
+  const rel = selects[0].value || null;
+  if (rel !== bankExcelRelPath) resetBankResult();
+  bankExcelRelPath = rel;
+  updateYearExcel();
+  renderExcelInfo();
+}
+
 async function loadBankFileList(type) {
-  const sel = type === "xlsx" ? $("bank-excel-select") : $("bank-csv-select");
+  const sel = $("bank-csv-select");
   if (!sel) return;
   const prev = sel.value;
   sel.innerHTML = "";
   const ph = document.createElement("option");
   ph.value = "";
-  ph.textContent = type === "xlsx" ? "– Excel wählen –" : "– CSV wählen –";
+  ph.textContent = "– CSV wählen –";
   sel.appendChild(ph);
   try {
     const res = await fetch("/api/bank-csv/files?type=" + encodeURIComponent(type));
@@ -1248,8 +1354,7 @@ async function loadBankFileList(type) {
     });
     if (prev) {
       sel.value = prev;
-      if (type === "xlsx") bankExcelRelPath = sel.value || null;
-      if (type === "csv") bankCsvRelPath = sel.value || null;
+      bankCsvRelPath = sel.value || null;
     }
   } catch (err) {
     bankMatchShowMsg("Dateiliste: " + err.message, true);
@@ -1394,7 +1499,7 @@ async function bankCsvMatch(dryRun) {
   const info = appendBankFormCommon(fd);
   fd.set("dry_run", dryRun ? "true" : "false");
   if (!info.excelRel) {
-    bankMatchShowMsg("Bitte Rechnungs-Excel aus der Liste wählen.", true);
+    bankMatchShowMsg("Für dieses Jahr gibt es noch keine Excel. Zuerst Schritt 1 ausführen.", true);
     return;
   }
   if (!info.hasUpload && !info.csvRel && !bankUploadKey) {
@@ -1426,6 +1531,7 @@ async function bankCsvMatch(dryRun) {
   try {
     const res = await fetch("/api/bank-csv/match", { method: "POST", body: fd });
     const data = await res.json();
+    if (dryRun && info.excelRel !== $("bank-excel-select").value) return;  // Jahr inzwischen gewechselt
     if (!res.ok) {
       if (res.status === 409) invalidateBankDryRun();
       bankMatchShowMsg(data.error || "Matching fehlgeschlagen", true);
@@ -1458,6 +1564,7 @@ async function bankCsvMatch(dryRun) {
         " Gelbe und rote Zeilen vor der Weitergabe klären.",
         false
       );
+      loadExcelLists();  // neuer Speicherzeitpunkt
     }
   } catch (err) {
     bankMatchShowMsg("Verbindungsfehler: " + err.message, true);
@@ -1468,7 +1575,7 @@ async function bankStbExport() {
   bankMatchShowMsg("");
   const excelRel = ($("bank-excel-select") && $("bank-excel-select").value) || bankExcelRelPath || "";
   if (!excelRel) {
-    bankMatchShowMsg("Bitte Rechnungs-Excel aus der Liste wählen.", true);
+    bankMatchShowMsg("Für dieses Jahr gibt es noch keine Excel. Zuerst Schritt 1 ausführen.", true);
     return;
   }
   const ok = window.confirm(
@@ -1501,9 +1608,14 @@ async function bankStbExport() {
 
 // --- Paket für Steuerberater --------------------------------------------
 function initStbPackageUI() {
-  $("btn-stb-refresh").addEventListener("click", loadStbExcelList);
+  $("btn-stb-refresh").addEventListener("click", loadExcelLists);
+  $("stb-excel-select").addEventListener("change", () => {
+    $("stb-excel-file").value = "";  // die letzte Wahl gilt
+    renderExcelInfo();
+  });
+  $("stb-excel-file").addEventListener("change", renderExcelInfo);
   $("btn-stb-package").addEventListener("click", createStbPackage);
-  loadStbExcelList();
+  loadExcelLists();
 }
 
 function stbShow(lines, isError, link) {
@@ -1525,27 +1637,11 @@ function stbShow(lines, isError, link) {
   box.classList.remove("hidden");
 }
 
-async function loadStbExcelList() {
-  const sel = $("stb-excel-select");
-  const prev = sel.value;
-  try {
-    const res = await fetch("/api/bank-csv/files?type=xlsx");
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Dateiliste fehlgeschlagen");
-    sel.replaceChildren(new Option("– Excel wählen –", ""));
-    (data.files || []).forEach((f) => sel.appendChild(new Option(f.rel_path, f.rel_path)));
-    sel.value = prev;
-    if (sel.selectedIndex < 0) sel.value = "";
-  } catch (err) {
-    stbShow(["Dateiliste: " + err.message], true);
-  }
-}
-
 async function createStbPackage() {
   const file = $("stb-excel-file").files[0];
   const rel = $("stb-excel-select").value;
   if (!file && !rel) {
-    stbShow(["Bitte eine Excel-Datei wählen."], true);
+    stbShow(["Für dieses Jahr gibt es noch keine Excel. Zuerst Schritt 1 ausführen."], true);
     return;
   }
   const btn = $("btn-stb-package");

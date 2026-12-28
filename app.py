@@ -280,6 +280,14 @@ def enrich_documents_with_types(documents):
     return documents
 
 
+def _split_new_documents(excel_path, documents) -> tuple:
+    """(neue Dokumente, Anzahl Belege in der Excel) – für Export und Vorschau gleich."""
+    existing_ids = get_existing_doc_ids(excel_path)
+    new_docs = [d for d in documents
+                if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids]
+    return new_docs, len(existing_ids)
+
+
 # ── Stufe 0: Nur Excel (Issue #1) ─────────────────────────────────────
 def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="created",
                document_type_ids=None, subfolder: str = "", append_mode: bool = False):
@@ -325,12 +333,8 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
             return
 
         if append_mode and os.path.exists(excel_path):
-            existing_ids = get_existing_doc_ids(excel_path)
-            _log(f"{len(existing_ids)} Belege bereits im Excel vorhanden – Datei bleibt erhalten.")
-            new_docs = [
-                d for d in docs
-                if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids
-            ]
+            new_docs, existing_count = _split_new_documents(excel_path, docs)
+            _log(f"{existing_count} Belege bereits im Excel vorhanden – Datei bleibt erhalten.")
             _log(f"{len(new_docs)} neue Belege werden angehängt.")
             if not new_docs:
                 with job_lock:
@@ -437,12 +441,8 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
 
         # Append-Modus: nur wirklich neue Dokumente verarbeiten
         if append_mode and os.path.exists(excel_path):
-            existing_ids = get_existing_doc_ids(excel_path)
-            _log(f"{len(existing_ids)} Belege bereits im Excel vorhanden – Datei bleibt erhalten.")
-            new_docs = [
-                d for d in docs
-                if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids
-            ]
+            new_docs, existing_count = _split_new_documents(excel_path, docs)
+            _log(f"{existing_count} Belege bereits im Excel vorhanden – Datei bleibt erhalten.")
             _log(f"{len(new_docs)} neue Belege werden hinzugefügt.")
             # Zeilen aus „Nur Excel“ oder nach fehlgeschlagenem Download haben keinen Link
             unlinked_docs = get_docs_missing_link(excel_path, docs)
@@ -730,6 +730,42 @@ def api_check_exists():
         "pdf_count":    pdf_count,
         "excel_name":   f"Rechnungsaufstellung_{year}.xlsx" if excel_exists else None,
     })
+
+
+@app.route("/api/preview", methods=["POST"])
+def api_preview():
+    """Zählt vorab, was ein Export mit dieser Auswahl holen würde. Schreibt nichts."""
+    with job_lock:
+        if job_status["running"]:
+            return jsonify({"error": "Es läuft bereits ein Export."}), 409
+    data = request.get_json(silent=True) or {}
+    date_from, date_to = data.get("date_from"), data.get("date_to")
+    if not date_from or not date_to:
+        return jsonify({"error": "Bitte Datumsbereich angeben."}), 400
+    try:
+        year = _validate_year_label(data.get("year_label") or date_from[:4])
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    excel_path = os.path.join(OUTPUT_DIR, year, f"Rechnungsaufstellung_{year}.xlsx")
+    try:
+        docs = get_documents(date_from, date_to, data.get("tag_ids") or [],
+                             data.get("date_field", "created"),
+                             data.get("document_type_ids") or [])
+        result = {"found": len(docs), "excel_exists": os.path.isfile(excel_path),
+                  "new": len(docs), "without_pdf": 0, "incomplete": 0}
+        if docs and result["excel_exists"]:
+            new_docs, _count = _split_new_documents(excel_path, docs)
+            # Für „Absender fehlt“ zählt nur, ob in Paperless einer hinterlegt ist
+            for doc in docs:
+                doc["correspondent_name"] = doc.get("correspondent")
+            result.update({
+                "new": len(new_docs),
+                "without_pdf": len(get_docs_missing_link(excel_path, docs)),
+                "incomplete": len(get_docs_needing_ocr(excel_path, docs)[0]),
+            })
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/api/start", methods=["POST"])

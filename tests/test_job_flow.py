@@ -83,3 +83,40 @@ def test_second_start_is_rejected(env):
     app_module.job_status["running"] = True
     res = _start("stage1")
     assert res.status_code == 409 and "bereits ein Export" in res.get_json()["error"]
+
+
+def _preview():
+    return app_module.app.test_client().post("/api/preview", json=BODY)
+
+
+def test_preview_without_excel_counts_all_and_writes_nothing(env):
+    _docs, xlsx = env
+    assert _preview().get_json() == {
+        "found": 1, "excel_exists": False, "new": 1, "without_pdf": 0, "incomplete": 0}
+    assert not os.path.exists(xlsx)
+
+
+def test_preview_matches_what_the_export_adds(env):
+    docs, xlsx = env
+    create_excel(docs, {}, xlsx, "2025")
+    docs.append({**docs[0], "id": 2, "title": "B", "correspondent": 4})
+    data = _preview().get_json()
+    # Beleg 1: kein PDF, kein Betrag
+    assert (data["found"], data["new"], data["without_pdf"], data["incomplete"]) == (2, 1, 1, 1)
+    _start("stage0")
+    rows = [r[0].value for r in openpyxl.load_workbook(xlsx).active["A5:A200"]]
+    assert rows.count(2) == 1
+    assert _preview().get_json()["new"] == 0
+
+
+def test_preview_is_refused_while_job_runs(env):
+    app_module.job_status["running"] = True
+    assert _preview().status_code == 409
+
+
+def test_preview_reports_paperless_error(env, monkeypatch):
+    def fail(*a):
+        raise RuntimeError("Paperless weg")
+    monkeypatch.setattr(app_module, "get_documents", fail)
+    res = _preview()
+    assert res.status_code == 500 and res.get_json()["error"] == "Paperless weg"

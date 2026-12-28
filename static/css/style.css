@@ -1120,6 +1120,30 @@ body {
 }
 .progress-msg-error { background: #fdecec; border-color: #f3b4b4; color: #9b1c1c; }
 
+/* ─── Drei Schritte ────────────────────────────────────────────────── */
+#year-card { padding-top: 18px; padding-bottom: 18px; }
+#year-card .field-group { margin-bottom: 0; }
+.step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+}
+.step-info { margin-bottom: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.step-info-warn { color: #8a4b00; font-weight: 600; }
+.step-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.options-box { overflow: visible; }  /* Auswahllisten ragen heraus */
+.options-box .tip-summary { flex-wrap: wrap; }
+.options-box .tip-summary::before { content: "▸"; }
+.options-box[open] .tip-summary::before { content: "▾"; }
+.options-box .selected-info { margin-left: auto; font-weight: 400; }
+.options-content { padding: 18px 16px; }
+
 /* Steht nach den Grundregeln, sonst gewinnt deren zweispaltiges Raster */
 @media (max-width: 600px) {
   .filter-row { grid-template-columns: minmax(0, 1fr); }

@@ -13,12 +13,14 @@ läuft als Docker Container auf dem NAS neben der Paperless-Instanz.
 - **Filter** nach Datumsbereich, Tags und Dokumententyp (durchsuchbare Chip-Dropdowns)
 - **Datumsfeld wählbar**: Belegdatum (`created`) oder Scan-Datum (`added`) – mit erklärendem Hilfetext
 - **Subfolder-Picker Modal**: Unterordner aus Liste wählen, Suche, neuen Ordner anlegen – mit Allowlist-Validierung und Live-Pfad-Preview
-- **Vollständiger Export**: PDFs herunterladen + Excel + Beträge auslesen (Stufe 1+2)
+- **Drei Schritte pro Jahr**: Belege holen, Kontoauszug abgleichen, Paket für Steuerberater. Seltenere Funktionen stehen unter „Auswahl ändern“
+- **Vorschau**: Zeigt vor dem Start, wie viele Belege neu sind und wo PDF, Betrag oder Absender fehlen
+- **Belege holen**: PDFs herunterladen + Excel + Beträge auslesen (Stufe 1+2)
 - **PDFs & Excel**: Download + Aufstellung ohne OCR
 - **Nur Excel**: Ohne PDF-Download (bei bereits vorhandenen PDFs)
 - **Beträge auslesen**: Nachträgliche Extraktion von Absender und Betrag via Ollama (lokal, kein Cloud-LLM)
 - **Nachtrag**: Neu gescannte Belege zu bestehendem Export hinzufügen ohne Neuexport
-- **Überschreib-Schutz**: Modal mit drei Optionen – Nur neue hinzufügen / Alles überschreiben / Abbrechen
+- **Überschreib-Schutz**: Eine vorhandene Excel wird nur ergänzt, nie neu angelegt
 - **Abbrechen-Button** während OCR – Job stoppt sauber, bisherige Ergebnisse werden gespeichert
 - **Live-Log** + OCR-Fortschrittsanzeige mit Ø-Zeit und ETA
 - **Portable Hyperlinks**: Relative Links bleiben nach Ordner-Verschiebung gültig; Fallback auf absoluten UNC-Pfad via `HYPERLINK_MODE=unc`
@@ -161,9 +163,8 @@ docker compose pull && docker compose up -d
 
 Jahresexport bereits abgeschlossen und eine vergessene Rechnung nachgescannt?
 
-1. Gleichen Datumsbereich wie beim Erstexport wählen
-2. **PDFs & Excel** oder **Vollständiger Export** starten
-3. Im Dialog **„Nur neue hinzufügen"** wählen
+1. Steuerjahr und dieselbe Auswahl wie beim Erstexport wählen
+2. In Schritt 1 auf **„… neue Belege holen“** klicken
 
 Bereits vorhandene Belege werden übersprungen – nur neue Dokumente werden heruntergeladen und ans Excel angehängt.
 
