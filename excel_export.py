@@ -32,6 +32,7 @@ COLOR_HEADER_FONT = "FFFFFF"   # Weiß
 COLOR_SUM_BG      = "D6EEF2"   # Teal-hell (abgeleitet)
 COLOR_SUM_FONT    = "1A6478"   # Teal-dunkel für SUMME-Beschriftung
 COLOR_OCR_BG      = "FFFFC7"   # Gelb für OCR-Vorschlagswerte (funktional, bleibt)
+COLOR_WARN_BG     = "FFD8A8"   # Orange für Werte, die besonders zu prüfen sind
 COLOR_EMPTY_BG    = "F2F2F2"   # Hellgrau für manuell zu füllende Felder
 COLOR_HYPERLINK   = "1E7D8F"   # Teal-dunkel für Hyperlinks
 
@@ -65,6 +66,9 @@ COLOR_MATCH_NO_AMT  = "D9D9D9"  # Grau – kein Betrag
 
 DATE_FORMAT   = "DD.MM.YYYY"
 NUMBER_FORMAT = '#,##0.00 "€"'
+
+OCR_COMMENT       = "OCR-Vorschlag – bitte prüfen!"
+DUPLICATE_COMMENT = "Möglicher Doppelbeleg"
 
 SHEET_INVOICE = "Rechnungsaufstellung"
 
@@ -164,20 +168,143 @@ def _build_cell_formula(subfolder_path: str) -> str:
 
     Dadurch friert Excel den Pfad NICHT ein - er bleibt nach Ordner-Verschiebung gueltig.
 
+    Der Bezug $A$1 ist noetig: Ohne ihn liefert CELL den Pfad der gerade
+    aktiven Mappe, bei mehreren offenen Dateien also womoeglich den falschen.
+
     WICHTIG: Funktioniert nur wenn die Datei bereits gespeichert ist.
-    In einer neuen, ungespeicherten Datei gibt CELL("filename") "" zurueck.
+    In einer neuen, ungespeicherten Datei gibt CELL("filename",$A$1) "" zurueck.
 
     subfolder_path: relativer Teilpfad nach dem Ordner der Excel-Datei
                     z.B. "Belege\\0012_Telekom.pdf"
     """
-    # Backslashes in der Formel müssen als \\ (4 Backslashes) codiert werden,
-    # damit Excel 2 Backslashes interpretiert → ein Backslash im Pfad
-    escaped = subfolder_path.replace("\\", "\\\\")
     return (
         f'=HYPERLINK('
-        f'LEFT(CELL("filename"),FIND("[",CELL("filename"))-1)&"{escaped}",'
+        f'LEFT(CELL("filename",$A$1),FIND("[",CELL("filename",$A$1))-1)&"{subfolder_path}",'
         f'"{subfolder_path.split(chr(92))[-1]}")'
     )
+
+
+# Von früheren Versionen erzeugte Formel ohne Bezug auf die eigene Mappe
+_OLD_LINK_RE = re.compile(
+    r'=HYPERLINK\(LEFT\(CELL\("filename"\),FIND\("\[",CELL\("filename"\)\)-1\)'
+    r'&"([^"]+)","[^"]*"\)'
+)
+
+
+def _upgrade_old_links(ws) -> int:
+    """Stellt Links früherer Versionen auf die aktuelle Formel um."""
+    upgraded = 0
+    for row in range(5, ws.max_row + 1):
+        cell = ws.cell(row=row, column=10)
+        match = _OLD_LINK_RE.fullmatch(str(cell.value or ""))
+        if match:
+            cell.value = _build_cell_formula(match.group(1).replace("\\\\", "\\"))
+            upgraded += 1
+    return upgraded
+
+
+def get_docs_missing_link(excel_path, documents) -> list:
+    """Dokumente, deren Excel-Zeile keinen Eintrag in Spalte J hat."""
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    rows = _match_docs_to_rows(ws, documents)
+    missing = [doc for doc in documents if doc.get("id") in rows
+               and _cell_is_empty(ws.cell(row=rows[doc["id"]], column=10))]
+    wb.close()
+    return missing
+
+
+def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
+                 subfolder: str = "", hyperlink_mode: str = "cell",
+                 include_text_path: bool = False) -> tuple:
+    """
+    Trägt fehlende Links nach und stellt alte Link-Formeln um. Vorhandene
+    Einträge in Spalte J bleiben sonst unverändert.
+
+    documents: alle Dokumente des Laufs (für die Zeilenzuordnung)
+    pdf_map:   {doc_id: filename} der vorhandenen PDFs
+    Rückgabe:  (nachgetragen, umgestellt)
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    added = 0
+    has_text_path = (include_text_path
+                     and ws.cell(row=4, column=11).value == COLUMN_TEXT_PATH[0])
+    for doc_id, row in _match_docs_to_rows(ws, documents).items():
+        filename = pdf_map.get(doc_id)
+        cell_j = ws.cell(row=row, column=10)
+        if not filename or not _cell_is_empty(cell_j):
+            continue
+        unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
+        if hyperlink_mode == "cell":
+            folder = f"{subfolder}\\Belege" if subfolder else "Belege"
+            cell_j.value = _build_cell_formula(f"{folder}\\{filename}")
+        elif unc_base:
+            cell_j.value = f'=HYPERLINK("{unc_path}","{filename}")'
+        else:
+            cell_j.value = filename
+        cell_j.font      = Font(size=10, color=COLOR_HYPERLINK, underline="single")
+        cell_j.alignment = Alignment(horizontal="left", vertical="center")
+        cell_j.border    = BORDER
+        cell_k = ws.cell(row=row, column=11) if has_text_path else None
+        if cell_k is not None and unc_base and _cell_is_empty(cell_k):
+            cell_k.value     = unc_path
+            cell_k.font      = Font(size=9, color="666666")
+            cell_k.alignment = Alignment(horizontal="left", vertical="center")
+            cell_k.border    = BORDER
+        added += 1
+    upgraded = _upgrade_old_links(ws)
+    if added or upgraded:
+        wb.save(excel_path)
+    wb.close()
+    return added, upgraded
+
+
+def mark_possible_duplicates(excel_path) -> list:
+    """
+    Markiert Zeilen mit gleichem Absender, Datum und Betrag in Spalte A.
+    Es wird nichts gelöscht, die Beträge zählen weiter in der Summe. Trifft der
+    Verdacht nicht mehr zu, verschwindet die Markierung beim nächsten Lauf.
+
+    Rückgabe: Liste der Gruppen, je Gruppe die Beleg-Nummern.
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    groups = {}
+    for row in range(5, ws.max_row + 1):
+        sender  = " ".join(str(ws.cell(row=row, column=5).value or "").split()).casefold()
+        created = _parse_excel_date(ws.cell(row=row, column=2).value)
+        amount  = _cell_as_float(ws.cell(row=row, column=8).value)
+        if sender and created and amount:
+            groups.setdefault((sender, created, round(amount, 2)), []).append(row)
+    groups = [rows for rows in groups.values() if len(rows) > 1]
+
+    texts = {}
+    for rows in groups:
+        for row in rows:
+            others = ", ".join(str(ws.cell(row=r, column=1).value or f"Zeile {r}")
+                               for r in rows if r != row)
+            texts[row] = (f"{DUPLICATE_COMMENT}: gleicher Absender, Betrag und "
+                          f"gleiches Datum wie {others}")
+
+    changed = False
+    for row in range(5, ws.max_row + 1):
+        cell = ws.cell(row=row, column=1)
+        old  = cell.comment.text if cell.comment else ""
+        if old and not old.startswith(DUPLICATE_COMMENT):
+            continue  # fremde Kommentare nicht ersetzen
+        if row in texts and old != texts[row]:
+            cell.fill    = PatternFill("solid", fgColor=COLOR_WARN_BG)
+            cell.comment = _make_comment(texts[row])
+            changed = True
+        elif old and row not in texts:
+            _clear_cell_fill_comment(cell)
+            changed = True
+    if changed:
+        wb.save(excel_path)
+    result = [[ws.cell(row=r, column=1).value for r in rows] for rows in groups]
+    wb.close()
+    return result
 
 
 def create_excel(documents, pdf_map, output_path, year_label,
@@ -467,7 +594,8 @@ def update_excel_with_ocr(excel_path, ocr_results, unc_base, year_label,
     dort korrigierter Wert nicht von einem Vorschlag unterscheidbar ist.
     Für einen neuen Vorschlag die Zelle vorher leeren.
 
-    ocr_results: {doc_id: {"absender": str|None, "betrag": float|None}}
+    ocr_results: {doc_id: {"absender": str|None, "betrag": float|None,
+                           "hinweis": str|None (Grund für besondere Prüfung)}}
     documents:   Paperless-Dokumente zu den Ergebnissen (für die Zeilenzuordnung)
     subfolder:   optionaler Unterordner unterhalb des Jahres-Ordners (default="")
     """
@@ -506,12 +634,15 @@ def update_excel_with_ocr(excel_path, ocr_results, unc_base, year_label,
         cell_h = ws.cell(row=row_num, column=8)
         if betrag is not None and _cell_is_empty(cell_h):
             cell_h.value         = betrag
-            cell_h.fill          = YELLOW_FILL
+            warning              = data.get("hinweis")
+            cell_h.fill          = (PatternFill("solid", fgColor=COLOR_WARN_BG)
+                                    if warning else YELLOW_FILL)
             cell_h.font          = Font(size=10)
             cell_h.alignment     = Alignment(horizontal="right", vertical="center")
             cell_h.number_format = NUMBER_FORMAT
             cell_h.border        = BORDER
-            cell_h.comment       = _make_comment("OCR-Vorschlag – bitte prüfen!")
+            cell_h.comment       = _make_comment(
+                f"{OCR_COMMENT}\n{warning}" if warning else OCR_COMMENT)
             updated += 1
 
         # Spalte J (Hyperlink) – nur Plain-Filename → HYPERLINK; CELL()-Formeln unangetastet
@@ -1504,6 +1635,8 @@ def prepare_stb_export(excel_path) -> dict:
         if cmt and BELEG_AUTO_COMMENT in (cmt.text or ""):
             _clear_cell_fill_comment(cell_a)
             cleared_beleg_auto += 1
+        elif cmt and (cmt.text or "").startswith(DUPLICATE_COMMENT):
+            _clear_cell_fill_comment(cell_a)
 
         cell_c = ws.cell(row=row, column=3)
         if not _is_formula_cell(cell_c):

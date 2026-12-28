@@ -171,15 +171,19 @@ Bereits vorhandene Belege werden übersprungen – nur neue Dokumente werden her
 
 ## Portable Hyperlinks (v2.2)
 
-Ab v2.2 verwendet Spalte J eine `CELL("filename")`-Formel statt eines statischen UNC-Pfads:
+Ab v2.2 verwendet Spalte J eine `CELL("filename",$A$1)`-Formel statt eines statischen UNC-Pfads:
 
 ```
-=HYPERLINK(LEFT(CELL("filename"),FIND("[",CELL("filename"))-1)&"Belege\datei.pdf","datei.pdf")
+=HYPERLINK(LEFT(CELL("filename",$A$1),FIND("[",CELL("filename",$A$1))-1)&"Belege\datei.pdf","datei.pdf")
 ```
 
 **Vorteile:**
 - Excel-Datei und `Belege/`-Ordner können gemeinsam verschoben werden – Links bleiben gültig
 - Kein einfrieren des Pfads beim ersten Speichern
+
+**Nur die Excel-Datei zu kopieren genügt nicht:** Die Links suchen die PDFs neben der Datei. Eine über den Browser heruntergeladene Kopie braucht daher den Belege-Ordner daneben, oder man öffnet das Original im Jahresordner.
+
+**Fehlende Links:** Zeilen aus „Nur Excel“ erhalten ihren Link beim nächsten Lauf mit PDF-Download für denselben Zeitraum. Dabei werden auch Link-Formeln früherer Versionen umgestellt.
 
 **Voraussetzung:** Die Excel-Datei muss gespeichert sein, bevor Links funktionieren (neue ungespeicherte Dateien geben `""` zurück).
 

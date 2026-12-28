@@ -222,7 +222,9 @@ class TestBuildCellFormula:
 
     def test_formula_contains_cell_filename(self):
         formula = _build_cell_formula(r"Belege\test.pdf")
-        assert 'CELL("filename")' in formula
+        # Mit Bezug, sonst zählt die gerade aktive statt der eigenen Mappe
+        assert formula.count('CELL("filename",$A$1)') == 2
+        assert 'CELL("filename")' not in formula
 
     def test_formula_display_name_is_filename(self):
         formula = _build_cell_formula(r"Belege\test.pdf")
@@ -230,7 +232,7 @@ class TestBuildCellFormula:
 
     def test_formula_with_subfolder(self):
         formula = _build_cell_formula(r"Archiv\Belege\test.pdf")
-        assert 'CELL("filename")' in formula
+        assert '&"Archiv\\Belege\\test.pdf"' in formula
         assert '"test.pdf"' in formula
 
     def test_formula_is_dynamic_no_static_path(self):
@@ -254,7 +256,7 @@ class TestCellFormulaHyperlinks:
     UNC_BASE = r"\\SynologyDS923\downloads\steuerberater"
 
     def test_hyperlink_mode_cell_generates_formula(self, tmp_path):
-        """hyperlink_mode='cell' muss CELL("filename")-Formel in Spalte J erzeugen."""
+        """hyperlink_mode='cell' muss CELL-Formel in Spalte J erzeugen."""
         import openpyxl
         out = str(tmp_path / "cell_mode.xlsx")
         create_excel(self.SAMPLE_DOCS, self.PDF_MAP, out, "2024",
@@ -263,7 +265,7 @@ class TestCellFormulaHyperlinks:
         ws = wb["Rechnungsaufstellung"]
         cell_j = ws.cell(row=5, column=10)
         val = str(cell_j.value or "")
-        assert 'CELL("filename")' in val
+        assert 'CELL("filename",$A$1)' in val
         assert "=HYPERLINK(" in val
         wb.close()
 
@@ -278,7 +280,7 @@ class TestCellFormulaHyperlinks:
         cell_j = ws.cell(row=5, column=10)
         val = str(cell_j.value or "")
         assert "SynologyDS923" in val
-        assert 'CELL("filename")' not in val
+        assert 'CELL(' not in val
         wb.close()
 
     def test_include_text_path_adds_column_k(self, tmp_path):

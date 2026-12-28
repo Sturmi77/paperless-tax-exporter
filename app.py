@@ -12,6 +12,7 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
                          append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
+                         get_docs_missing_link, repair_links, mark_possible_duplicates, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
@@ -438,12 +439,20 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                 if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids
             ]
             _log(f"{len(new_docs)} neue Belege werden hinzugefügt.")
-            if not new_docs:
+            # Zeilen aus „Nur Excel“ oder nach fehlgeschlagenem Download haben keinen Link
+            unlinked_docs = get_docs_missing_link(excel_path, docs)
+            if unlinked_docs:
+                _log(f"{len(unlinked_docs)} vorhandene Belege ohne Link – PDFs werden nachgeholt.")
+            elif not new_docs:
+                _, upgraded = repair_links(excel_path, docs, {}, year_label)
+                if upgraded:
+                    _log(f"{upgraded} Links auf die aktuelle Formel umgestellt.")
                 with job_lock:
                     job_status.update({"done": True, "running": False,
                         "error": "Keine neuen Dokumente gefunden – alle bereits im Excel vorhanden."})
                 return
-            docs_to_process = new_docs
+            new_ids = {d.get("id") for d in new_docs}
+            docs_to_process = new_docs + [d for d in unlinked_docs if d.get("id") not in new_ids]
         else:
             docs_to_process = docs
 
@@ -466,11 +475,19 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
 
         if append_mode and os.path.exists(excel_path):
             _log("Hänge neue Zeilen ans Excel an (kein Überschreiben)…")
-            added = append_to_excel(docs_to_process, pdf_map, excel_path, year_label,
+            added = append_to_excel(new_docs, pdf_map, excel_path, year_label,
                                     unc_base=WINDOWS_UNC_PATH, subfolder=subfolder,
                                     hyperlink_mode=HYPERLINK_MODE,
                                     include_text_path=INCLUDE_TEXT_PATH)
             _log(f"Excel ergänzt: {added} neue Zeile(n) hinzugefügt. Manuelle Einträge unverändert.")
+            linked, upgraded = repair_links(
+                excel_path, docs, pdf_map, year_label, unc_base=WINDOWS_UNC_PATH,
+                subfolder=subfolder, hyperlink_mode=HYPERLINK_MODE,
+                include_text_path=INCLUDE_TEXT_PATH)
+            if linked:
+                _log(f"{linked} fehlende Links nachgetragen.")
+            if upgraded:
+                _log(f"{upgraded} Links auf die aktuelle Formel umgestellt.")
         else:
             _log("Erstelle Excel-Datei…")
             create_excel(docs_to_process, pdf_map, excel_path, year_label,
@@ -580,16 +597,21 @@ def run_stage2(excel_path, year_label, docs=None,
             ocr_results[doc_id] = {
                 "absender": None if has_correspondent else result.get("absender"),
                 "betrag":   result.get("betrag"),
+                "hinweis":  result.get("hinweis"),
             }
             if result.get("absender") and not has_correspondent:
                 _log(f"  Absender: {result['absender']}")
             if result.get("betrag") is not None:
                 _log(f"  Betrag: {result['betrag']:.2f} €")
+            if result.get("hinweis"):
+                _log(f"  ⚠ {result['hinweis']}")
 
         # Auch bei Abbruch: bisherige Ergebnisse sichern
         _log("Schreibe OCR-Ergebnisse ins Excel…")
         updated   = update_excel_with_ocr(excel_path, ocr_results, WINDOWS_UNC_PATH, year_label,
                                           subfolder=subfolder, documents=docs)
+        for numbers in mark_possible_duplicates(excel_path):
+            _log(f"⚠ Möglicher Doppelbeleg: Beleg-Nr. {', '.join(map(str, numbers))}")
         cancelled = cancel_event.is_set()
         suffix    = " (abgebrochen)" if cancelled else ""
         _log(f"✓ Stufe 2 abgeschlossen. {updated} Felder aktualisiert.{suffix}")

@@ -45,7 +45,7 @@ class TestExtract:
     def test_request_disables_thinking_and_enforces_schema(self, ollama):
         ollama(betrag=1500)
         assert extract_from_ocr(INVOICE) == {
-            "absender": "Test GmbH", "betrag": 1500.0, "error": None}
+            "absender": "Test GmbH", "betrag": 1500.0, "error": None, "hinweis": None}
         assert ollama.payload["url"].endswith("/api/chat")
         assert ollama.payload["think"] is False
         assert ollama.payload["format"]["required"] == [
