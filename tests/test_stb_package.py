@@ -158,3 +158,22 @@ def test_download_open_file_and_errors(year):
         assert _post(excel_rel_path=f"2025/{NAME}").status_code == 409
     finally:
         app_module.job_status["running"] = False
+
+
+@pytest.mark.parametrize("content, linked", [(b"anderer Beleg", 3), (b"00001_A.pdf", 4)])
+def test_row_without_link_fits_asn_and_id(year, content, linked):
+    """0001_A.pdf (ASN 1) und 00001_A.pdf (ID 1): nur bei gleichem Inhalt eindeutig."""
+    (year / "Belege" / "0001_A.pdf").write_bytes(content)
+
+    def change(ws):
+        ws["J5"].hyperlink, ws["J5"].value = None, None
+    _edit(year / NAME, change)
+    report, _files, ws = _package(year)
+    assert report["linked"] == linked
+    assert (ws["J5"].hyperlink is not None) == (linked == 4)
+
+
+def test_packages_in_same_second_do_not_collide(year):
+    names = {_package(year)[0]["name"] for _ in range(3)}
+    assert len(names) == 3
+    assert not list(year.glob("*.part"))

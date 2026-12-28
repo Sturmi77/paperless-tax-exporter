@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from urllib.parse import unquote
+from uuid import uuid4
 
 import openpyxl
 
@@ -93,6 +94,10 @@ def _names_from_row(number, title) -> list:
             _make_pdf_filename({**doc, "archive_serial_number": number})]
 
 
+def _same_content(paths: list) -> bool:
+    return all(filecmp.cmp(paths[0], p, shallow=False) for p in paths[1:])
+
+
 def _pick(paths: list, wanted: str, year_dir: str):
     """
     Ein Link ab dem Jahresordner zählt genau so, wie er dasteht. Sonst gewinnt
@@ -115,9 +120,7 @@ def _pick(paths: list, wanted: str, year_dir: str):
 
     best = max(map(common, paths))
     paths = [p for p in paths if common(p) == best]
-    if all(filecmp.cmp(paths[0], p, shallow=False) for p in paths[1:]):
-        return paths[0]
-    return None
+    return paths[0] if _same_content(paths) else None
 
 
 def build_package(excel_path: str, excel_name: str, output_dir: str) -> dict:
@@ -157,9 +160,13 @@ def build_package(excel_path: str, excel_name: str, output_dir: str) -> dict:
                 reason = ("Mehrere unterschiedliche PDFs mit diesem Namen" if found
                           else "PDF nicht gefunden")
             else:
-                for name in _names_from_row(number, title):
-                    found = index.get(name.lower(), [])
-                    source = source or (_pick(found, name, year_dir) if found else None)
+                # ASN und Dokument-ID sind in der Excel nicht unterscheidbar
+                found = [p for name in _names_from_row(number, title)
+                         for p in index.get(name.lower(), [])]
+                if found and _same_content(found):
+                    source = found[0]
+                elif found:
+                    reason = "Mehrere unterschiedliche PDFs passen zu Nummer und Titel"
 
             text = str(cell.value or "").strip()
             if source is None:
@@ -192,7 +199,7 @@ def build_package(excel_path: str, excel_name: str, output_dir: str) -> dict:
                 for m in missing)
 
         root   = f"Steuerunterlagen_{year}"
-        name   = f"Steuerberater_{year}_{datetime.now():%Y-%m-%d_%H%M%S}.zip"
+        name   = f"Steuerberater_{year}_{datetime.now():%Y-%m-%d_%H%M%S}_{uuid4().hex[:8]}.zip"
         target = os.path.join(year_dir, name)
         part   = target + ".part"
         try:

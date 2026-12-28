@@ -1322,7 +1322,7 @@ def api_stb_package():
 
 @app.route("/api/stb-package/<year>/<name>")
 def api_stb_package_download(year, name):
-    if not re.fullmatch(r"\d{4}", year) or not re.fullmatch(r"Steuerberater_[\d_-]+\.zip", name):
+    if not re.fullmatch(r"\d{4}", year) or not re.fullmatch(r"Steuerberater_[\w-]+\.zip", name):
         return jsonify({"error": "Ungültiger Dateiname."}), 400
     path = os.path.join(OUTPUT_DIR, year, name)
     _assert_output_path(path)
