@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as app_module  # noqa: E402
-from excel_export import (apply_year_filter, check_numbering, create_excel,  # noqa: E402
+from excel_export import (apply_year_filter, check_numbering, create_excel, get_docs_missing_link,  # noqa: E402
                           find_known_documents, get_docs_needing_ocr)
 from pdf_export import _make_pdf_filename  # noqa: E402
 
@@ -172,3 +172,15 @@ def test_filter_uses_the_state_before_appending(excel):
     assert excel.read_bytes() == before
     app_module._filter_year(str(excel), "2025", "2025-12-31")
     assert openpyxl.load_workbook(excel).active.row_dimensions[5].hidden
+
+
+def test_row_found_by_title_and_date_gets_link_and_amount(excel):
+    _edit(excel, lambda ws: (setattr(ws["J8"], "value", None), setattr(ws["J8"], "hyperlink", None),
+                             ws.cell(8, 1, 2)))
+    assert get_docs_missing_link(str(excel), DOCS) == [DOCS[3]]
+    open_docs, _done, unmatched = get_docs_needing_ocr(str(excel), DOCS)
+    assert DOCS[3] in open_docs and unmatched == []
+    # Zwei gleiche Belege für eine Zeile sind nicht eindeutig: nichts eintragen
+    twin = _doc(105, "Ohne PDF-Nummer")
+    assert get_docs_missing_link(str(excel), [DOCS[3], twin]) == []
+    assert len(_known(excel, DOCS[3], twin)) == 1

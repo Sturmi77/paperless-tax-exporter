@@ -828,6 +828,11 @@ def _match_docs_to_rows(ws, documents) -> dict:
         pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
         if pdf_id is not None and str(value).strip() != str(pdf_id):
             rows_by_key.setdefault(str(pdf_id), []).append(row)
+        if own_numbers and pdf_id is None:
+            # Ohne ID im PDF-Namen bleiben nur Titel und Datum
+            key = (str(ws.cell(row=row, column=6).value or "").strip(),
+                   _parse_excel_date(ws.cell(row=row, column=2).value))
+            rows_by_key.setdefault(key, []).append(row)
 
     strong, weak = {}, {}
     for doc in documents:
@@ -843,6 +848,8 @@ def _match_docs_to_rows(ws, documents) -> dict:
                  _make_pdf_filename({**doc, "archive_serial_number": None})}
         file_re = re.compile(r"(?<!\d)(?:" + "|".join(map(re.escape, names)) + ")")
         created = _parse_excel_date(doc.get("created"))
+        if title and created:
+            keys.append((title, created))
 
         # Erst beide Nummern prüfen, dann entscheiden: Unter der neuen ASN kann
         # ein fremder Beleg mit gleichem Datum stehen.
