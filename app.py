@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
-                         append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
+                         append_to_excel, get_existing_doc_ids, check_numbering, find_known_documents, get_docs_needing_ocr, \
                          get_docs_missing_link, repair_links, make_download_copy, get_docs_in_rows, \
                          apply_year_filter, mark_possible_duplicates, review_excel, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
@@ -289,10 +289,24 @@ def enrich_documents_with_types(documents):
 
 def _split_new_documents(excel_path, documents) -> tuple:
     """(neue Dokumente, Anzahl Belege in der Excel) – für Export und Vorschau gleich."""
-    existing_ids = get_existing_doc_ids(excel_path)
-    new_docs = [d for d in documents
-                if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids]
-    return new_docs, len(existing_ids)
+    known = find_known_documents(excel_path, documents)
+    return ([d for d in documents if d.get("id") not in known],
+            len(get_existing_doc_ids(excel_path)))
+
+
+def _numbering_hint(excel_path) -> str:
+    """Hinweis bei selbst nummerierter Excel, sonst leer."""
+    own_numbers, unknown = check_numbering(excel_path)
+    if not own_numbers:
+        return ""
+    hint = ("Diese Excel hat eigene Beleg-Nummern und ist vermutlich schon bearbeitet. "
+            "Neue Belege werden unten angehängt.")
+    if unknown == 1:
+        hint += " 1 Zeile lässt sich keinem Beleg sicher zuordnen, er könnte doppelt erscheinen."
+    elif unknown:
+        hint += (f" {unknown} Zeilen lassen sich keinem Beleg sicher zuordnen, "
+                 "diese könnten doppelt erscheinen.")
+    return hint
 
 
 # ── Stufe 0: Nur Excel (Issue #1) ─────────────────────────────────────
@@ -806,6 +820,9 @@ def api_preview():
                   "target": windows_folder(WINDOWS_UNC_PATH, year, subfolder)
                             if WINDOWS_UNC_PATH else ""}
         if result["excel_exists"]:
+            hint = _numbering_hint(excel_path)
+            if hint:
+                warnings.append(hint)
             result["broken_links"] = len(check_links(excel_path, WINDOWS_UNC_PATH, full=False))
         if docs and result["excel_exists"]:
             new_docs, _count = _split_new_documents(excel_path, docs)
@@ -854,6 +871,12 @@ def api_start():
     if errors:
         return jsonify({"error": "Export nicht gestartet, es wurde nichts geschrieben. "
                                  + " ".join(errors)}), 400
+    excel_file = os.path.join(OUTPUT_DIR, year_label, f"Rechnungsaufstellung_{year_label}.xlsx")
+    if (mode != "stage2" and data.get("confirm_own_numbers") is not True
+            and os.path.isfile(excel_file)):
+        hint = _numbering_hint(excel_file)
+        if hint:
+            return jsonify({"error": f"Export nicht gestartet. {hint}", "needs_confirm": True}), 400
 
     with job_lock:
         if job_status["running"]:

@@ -180,6 +180,8 @@ Spalte J enthält echte, relative Hyperlinks (`Belege/datei.pdf`). Sie funktioni
 
 **Pfadprüfung:** Vor jedem Export werden Ausgabeordner, Schreibrechte, die vorhandene Excel und `WINDOWS_UNC_PATH` geprüft. Bei einem Fehler startet der Export nicht. Geladene PDFs werden nur übernommen, wenn sie vollständig sind. Links ohne brauchbares PDF werden neu geladen, soweit der Beleg zur Auswahl gehört. Was offen bleibt, steht nach dem Export mit Zeilennummer da.
 
+**Eigene Beleg-Nummern:** Wurde Spalte A selbst nummeriert, erkennt die App vorhandene Belege am PDF-Namen (`00058_…`) oder an Titel und Datum. Vor dem Ergänzen fragt sie nach, und der Jahresfilter bleibt aus.
+
 **Jahresfilter:** Nach jedem Export ist die Spalte „Re-Dat“ auf das Steuerjahr gefiltert, außer der Zeitraum umfasst mehrere Jahre oder es sind schon eigene Filter gesetzt. Andere Jahre sind nur ausgeblendet. Die Summe in H1 zählt die sichtbaren Zeilen.
 
 **Fehlende und alte Links:** Zeilen aus „Nur Excel“ erhalten ihren Link beim nächsten Lauf mit PDF-Download für denselben Zeitraum. Dabei werden auch alte Link-Formeln umgestellt.

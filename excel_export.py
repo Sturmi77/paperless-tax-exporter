@@ -308,7 +308,8 @@ def apply_year_filter(excel_path, year_label):
     try:
         ws = _get_invoice_sheet(wb)
         tbl = _find_invoice_table(ws)
-        if tbl is None:
+        # Eine selbst nummerierte Excel ist bearbeitet: Auswahl und Summe bleiben
+        if tbl is None or _numbering(ws)[0]:
             return None
         from openpyxl.utils import range_boundaries
         min_col, min_row, max_col, max_row = range_boundaries(tbl.ref)
@@ -693,6 +694,93 @@ def create_excel(documents, pdf_map, output_path, year_label,
     return output_path
 
 
+_PDF_NAME_RE = re.compile(r'[^\\/"]+\.pdf', re.IGNORECASE)
+
+
+def _pdf_doc_id(cell):
+    """
+    Dokument-ID aus dem PDF-Namen in Spalte J, z. B. 58 aus „00058_Titel.pdf“.
+    Nur fünf Stellen mit führender Null sind eindeutig eine ID (ASN: vier Stellen).
+    """
+    text = unquote(cell.hyperlink.target or "") if cell.hyperlink else str(cell.value or "")
+    names = _PDF_NAME_RE.findall(text)
+    match = re.match(r"0(\d{4})_", names[0]) if names else None
+    return int(match.group(1)) if match else None
+
+
+def _numbering(ws) -> tuple:
+    """
+    (selbst nummeriert, Zeilen ohne erkennbare ID). Selbst nummeriert heißt:
+    Spalte A widerspricht überwiegend den IDs in den PDF-Namen.
+    """
+    same = other = unknown = 0
+    for row in range(5, ws.max_row + 1):
+        number = ws.cell(row=row, column=1).value
+        if number in (None, ""):
+            continue
+        doc_id = _pdf_doc_id(ws.cell(row=row, column=10))
+        if doc_id is None:
+            unknown += 1
+        elif str(number).strip() == str(doc_id):
+            same += 1
+        else:
+            other += 1
+    return other > same, unknown
+
+
+def check_numbering(excel_path) -> tuple:
+    """Wie _numbering, für eine Datei."""
+    wb = openpyxl.load_workbook(excel_path)
+    try:
+        return _numbering(_get_invoice_sheet(wb))
+    finally:
+        wb.close()
+
+
+def find_known_documents(excel_path, documents) -> set:
+    """
+    IDs der Dokumente, die schon in der Excel stehen. In selbst nummerierten
+    Dateien zählt die Nummer in Spalte A nicht, dort gelten PDF-Name oder
+    Titel und Datum. Eine Zeile belegt dabei höchstens ein Dokument.
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    matches = _match_docs_to_rows(ws, documents)
+    known, used = set(matches), set(matches.values())
+    own_numbers, _unknown = _numbering(ws)
+    by_number, by_title, in_names = {}, {}, set()
+    for row in range(5, ws.max_row + 1):
+        number = ws.cell(row=row, column=1).value
+        pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
+        if number is not None:
+            by_number.setdefault(str(number).strip(), []).append(pdf_id)
+        if pdf_id is not None:
+            in_names.add(pdf_id)  # auch wenn ein Beleg auf mehrere Zeilen aufgeteilt ist
+        elif row not in used:
+            key = (str(ws.cell(row=row, column=6).value or "").strip(),
+                   _parse_excel_date(ws.cell(row=row, column=2).value))
+            by_title.setdefault(key, []).append(row)
+    wb.close()
+
+    for doc in documents:
+        doc_id = doc.get("id")
+        if doc_id in known:
+            continue
+        if doc_id in in_names:
+            known.add(doc_id)
+            continue
+        if not own_numbers:
+            pdf_ids = by_number.get(str(doc.get("archive_serial_number") or doc_id), [])
+            if any(pdf_id in (None, doc_id) for pdf_id in pdf_ids):
+                known.add(doc_id)
+            continue
+        title, created = str(doc.get("title") or "").strip(), _parse_excel_date(doc.get("created"))
+        if title and created and by_title.get((title, created)):
+            by_title[title, created].pop()
+            known.add(doc_id)
+    return known
+
+
 def _match_docs_to_rows(ws, documents) -> dict:
     """
     Ordnet Paperless-Dokumente ihren Excel-Zeilen zu: {doc_id: Zeile}.
@@ -709,6 +797,10 @@ def _match_docs_to_rows(ws, documents) -> dict:
         value = ws.cell(row=row, column=1).value
         if value is not None:
             rows_by_key.setdefault(str(value).strip(), []).append(row)
+        # Nach eigener Nummerierung steht die ID nur noch im PDF-Namen
+        pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
+        if pdf_id is not None and str(value).strip() != str(pdf_id):
+            rows_by_key.setdefault(str(pdf_id), []).append(row)
 
     strong, weak = {}, {}
     for doc in documents:
@@ -730,9 +822,12 @@ def _match_docs_to_rows(ws, documents) -> dict:
         by_content, by_date = {}, []
         for key in keys:
             for row in rows_by_key.get(key, []):
+                pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
+                if pdf_id not in (None, doc_id):
+                    continue  # gehört laut PDF-Name zu einem anderen Dokument
                 same_title = bool(title) and str(
                     ws.cell(row=row, column=6).value or "").strip() == title
-                same_file = bool(file_re.search(
+                same_file = pdf_id == doc_id or bool(file_re.search(
                     str(ws.cell(row=row, column=10).value or "")))
                 same_date = created is not None and _parse_excel_date(
                     ws.cell(row=row, column=2).value) == created

@@ -851,7 +851,7 @@ async function checkExistsAndConfirm(yearLabel, mode) {
 }
 
 // --- Export starten ----------------------------------------------------
-async function startExport(mode) {
+async function startExport(mode, confirmOwnNumbers = false) {
   const from = $("date-from").value;
   const to   = $("date-to").value;
   if (!from || !to) {
@@ -895,6 +895,7 @@ async function startExport(mode) {
         ...selection, tag_names: tagNames,
         subfolder, mode,
         append_mode: appendMode,
+        confirm_own_numbers: confirmOwnNumbers,
       }),
     });
     if (res.status === 409) {
@@ -903,6 +904,9 @@ async function startExport(mode) {
     } else if (!res.ok) {
       const err = await res.json();
       resetUI();
+      if (err.needs_confirm && confirm(`${err.error}\n\nTrotzdem ergänzen?`)) {
+        return startExport(mode, true);
+      }
       showStartError(err.error || "Export konnte nicht gestartet werden.");
       return;
     }
