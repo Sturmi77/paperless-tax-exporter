@@ -81,7 +81,11 @@ class TestRepairLinks:
 
         def download(documents, *a, **k):
             calls.append([d["id"] for d in documents])
-            return {d["id"]: f"{d['id']:05d}_{d['title']}.pdf" for d in documents}
+            names = {d["id"]: f"{d['id']:05d}_{d['title']}.pdf" for d in documents}
+            for name in names.values():
+                with open(os.path.join(a[0], name), "wb") as f:
+                    f.write(b"%PDF-1.4\n%%EOF")
+            return names
         monkeypatch.setattr(app_module, "download_pdfs", download)
 
         app_module.run_stage1("2025-01-01", "2025-12-31", [], [], "2025")

@@ -23,11 +23,17 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "enrich_documents_with_correspondents", lambda d, c: d)
     monkeypatch.setattr(app_module, "enrich_documents_with_types", lambda d: d)
     monkeypatch.setattr(app_module, "get_documents", lambda *a: docs)
-    monkeypatch.setattr(app_module, "download_pdfs", lambda d, *a, **k: {1: "00001_A.pdf"})
+    pdf = tmp_path / "2025" / "Belege" / "00001_A.pdf"
+
+    def download(documents, *a, **k):
+        pdf.write_bytes(b"%PDF-1.4\n%%EOF")
+        return {1: pdf.name}
+    monkeypatch.setattr(app_module, "download_pdfs", download)
     monkeypatch.setattr(app_module, "check_ollama_available", lambda: (True, "ok"))
     monkeypatch.setattr(app_module, "extract_from_ocr",
                         lambda text: {"absender": None, "betrag": 12.5, "error": None, "hinweis": None})
-    (tmp_path / "2025").mkdir()
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF")
     yield docs, str(tmp_path / "2025" / "Rechnungsaufstellung_2025.xlsx")
     app_module.job_status.update(running=False, done=False, error=None, notice=None)
 
@@ -89,10 +95,12 @@ def _preview():
     return app_module.app.test_client().post("/api/preview", json=BODY)
 
 
-def test_preview_without_excel_counts_all_and_writes_nothing(env):
+def test_preview_without_excel_counts_all_and_writes_nothing(env, monkeypatch):
     _docs, xlsx = env
+    monkeypatch.setattr(app_module, "WINDOWS_UNC_PATH", "")
     assert _preview().get_json() == {
-        "found": 1, "excel_exists": False, "new": 1, "without_pdf": 0, "incomplete": 0}
+        "found": 1, "excel_exists": False, "new": 1, "without_pdf": 0, "incomplete": 0,
+        "broken_links": 0, "warnings": [], "target": ""}
     assert not os.path.exists(xlsx)
 
 

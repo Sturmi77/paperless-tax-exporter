@@ -329,6 +329,14 @@ def apply_year_filter(excel_path, year_label):
         wb.close()
 
 
+def get_docs_in_rows(excel_path, documents, rows) -> list:
+    """Dokumente, die in einer der angegebenen Excel-Zeilen stehen."""
+    wb = openpyxl.load_workbook(excel_path)
+    matches = _match_docs_to_rows(_get_invoice_sheet(wb), documents)
+    wb.close()
+    return [doc for doc in documents if matches.get(doc.get("id")) in rows]
+
+
 def get_docs_missing_link(excel_path, documents) -> list:
     """Dokumente, deren Excel-Zeile keinen Eintrag in Spalte J hat."""
     wb = openpyxl.load_workbook(excel_path)
@@ -342,13 +350,14 @@ def get_docs_missing_link(excel_path, documents) -> list:
 
 def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
                  subfolder: str = "", hyperlink_mode: str = "cell",
-                 include_text_path: bool = False) -> tuple:
+                 include_text_path: bool = False, replace_rows=()) -> tuple:
     """
     Trägt fehlende Links nach und stellt alte Link-Formeln um. Vorhandene
     Einträge in Spalte J bleiben sonst unverändert.
 
     documents: alle Dokumente des Laufs (für die Zeilenzuordnung)
     pdf_map:   {doc_id: filename} der vorhandenen PDFs
+    replace_rows: Zeilen, deren Link ins Leere zeigt und ersetzt werden darf
     Rückgabe:  (nachgetragen, umgestellt)
     """
     wb = openpyxl.load_workbook(excel_path)
@@ -359,7 +368,7 @@ def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
     for doc_id, row in _match_docs_to_rows(ws, documents).items():
         filename = pdf_map.get(doc_id)
         cell_j = ws.cell(row=row, column=10)
-        if not filename or not _cell_is_empty(cell_j):
+        if not filename or not (_cell_is_empty(cell_j) or row in replace_rows):
             continue
         _write_link(cell_j, filename, year_label, unc_base, subfolder, hyperlink_mode)
         cell_k = ws.cell(row=row, column=11) if has_text_path else None

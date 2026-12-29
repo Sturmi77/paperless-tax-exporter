@@ -242,3 +242,10 @@ class TestYearValidation:
     def test_sibling_directory_is_outside_output(self):
         with pytest.raises(PermissionError):
             app_module._assert_output_path(app_module.OUTPUT_DIR + "2")
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>Login</html>", b"%PDF-1.4 halb"])
+def test_invalid_download_is_not_kept(tmp_path, monkeypatch, body):
+    helper = TestPdfDownload()
+    assert helper._run(monkeypatch, tmp_path, helper._Response([body])) == {}
+    assert os.listdir(tmp_path) == []

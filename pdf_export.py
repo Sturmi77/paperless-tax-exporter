@@ -89,6 +89,11 @@ def download_pdfs(
             with open(tmp_path, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=8192):
                     f.write(chunk)
+            if not _is_complete_pdf(tmp_path):
+                if log_fn:
+                    log_fn(f"  [{idx}/{total}] ✗ Dokument {doc_id}: "
+                           "Paperless lieferte kein vollständiges PDF")
+                continue
             os.replace(tmp_path, target_path)
             pdf_map[doc_id] = filename
             if log_fn:
