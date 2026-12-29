@@ -176,7 +176,9 @@ Bereits vorhandene Belege werden übersprungen – nur neue Dokumente werden her
 
 Spalte J enthält echte, relative Hyperlinks (`Belege/datei.pdf`). Sie funktionieren, solange die Excel-Datei und die PDF-Ordner zusammenbleiben, auch nach Sortieren, Löschen oder Kopieren von Zeilen. Anders als die frühere `CELL("filename")`-Formel sind sie auch in der geschützten Ansicht sichtbar.
 
-**Nur die Excel-Datei zu kopieren genügt nicht:** Eine über den Browser heruntergeladene Kopie braucht den Belege-Ordner daneben, oder man öffnet das Original im Jahresordner.
+**Heruntergeladene Kopie:** „Excel herunterladen“ liefert eine Kopie, deren Links auf den vollen Pfad unter `WINDOWS_UNC_PATH` zeigen. Sie funktionieren an jedem Speicherort, solange die Freigabe erreichbar ist. Für die Weitergabe ist das „Paket für Steuerberater“ gedacht. Legt man die Kopie zurück in den Jahresordner, stellt der nächste Lauf mit PDF-Download die relativen Links wieder her.
+
+**Jahresfilter:** Nach jedem Export ist die Spalte „Re-Dat“ auf das Steuerjahr gefiltert, außer der Zeitraum umfasst mehrere Jahre oder es sind schon eigene Filter gesetzt. Andere Jahre sind nur ausgeblendet. Die Summe in H1 zählt die sichtbaren Zeilen.
 
 **Fehlende und alte Links:** Zeilen aus „Nur Excel“ erhalten ihren Link beim nächsten Lauf mit PDF-Download für denselben Zeitraum. Dabei werden auch alte Link-Formeln umgestellt.
 

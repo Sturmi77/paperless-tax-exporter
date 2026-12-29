@@ -13,7 +13,8 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
                          append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
-                         get_docs_missing_link, repair_links, mark_possible_duplicates, review_excel, \
+                         get_docs_missing_link, repair_links, make_download_copy, \
+                         apply_year_filter, mark_possible_duplicates, review_excel, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
@@ -376,6 +377,7 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
                           include_text_path=INCLUDE_TEXT_PATH,
                           progress_fn=_s0_progress)
             _log(f"Excel gespeichert: {excel_filename}")
+        _filter_year(excel_path, year_label, date_to)
 
         with job_lock:
             job_status.update({
@@ -391,6 +393,16 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
                 "done": True, "running": False, "error": str(e),
                 "log": job_status["log"] + [f"✗ Fehler: {e}"],
             })
+
+
+def _filter_year(excel_path, year_label, date_to):
+    """Blendet Belege anderer Jahre aus. Nicht bei Zeiträumen über mehrere Jahre."""
+    if str(date_to)[:4] != str(year_label):
+        return
+    hidden = apply_year_filter(excel_path, year_label)
+    if hidden:
+        _log(f"Filter auf {year_label} gesetzt: {hidden} Zeile(n) mit anderem Rechnungsjahr "
+             "sind ausgeblendet und zählen nicht zur Summe.")
 
 
 # ── Stufe 1: Download + Excel ──────────────────────────────────────────
@@ -452,9 +464,11 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
             if unlinked_docs:
                 _log(f"{len(unlinked_docs)} vorhandene Belege ohne Link – PDFs werden nachgeholt.")
             elif not new_docs:
-                _, upgraded = repair_links(excel_path, docs, {}, year_label)
+                _, upgraded = repair_links(excel_path, docs, {}, year_label,
+                                           hyperlink_mode=HYPERLINK_MODE)
                 if upgraded:
                     _log(f"{upgraded} alte Links auf relative Links umgestellt.")
+                _filter_year(excel_path, year_label, date_to)
                 with job_lock:
                     job_status.update({"done": final, "running": not final, "excel_path": excel_path,
                         "notice": "Alle gefundenen Belege stehen bereits in der Excel."
@@ -504,6 +518,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                          hyperlink_mode=HYPERLINK_MODE,
                          include_text_path=INCLUDE_TEXT_PATH)
             _log(f"Excel gespeichert: {excel_filename}")
+        _filter_year(excel_path, year_label, date_to)
 
         with job_lock:
             job_status.update({
@@ -952,8 +967,13 @@ def api_download_excel():
         _assert_output_path(path)
     except PermissionError:
         return jsonify({"error": "Zugriff verweigert."}), 403
-    return send_file(path, as_attachment=True,
-                     download_name=os.path.basename(path))
+    name = os.path.basename(path)
+    if not WINDOWS_UNC_PATH:
+        return send_file(path, as_attachment=True, download_name=name)
+    copy = io.BytesIO()
+    make_download_copy(path, copy, OUTPUT_DIR, WINDOWS_UNC_PATH)
+    copy.seek(0)
+    return send_file(copy, as_attachment=True, download_name=name)
 
 
 # ── Issue #25 / #28 / #29: Kontoauszug-Matching + Dateiauswahl ─────────
