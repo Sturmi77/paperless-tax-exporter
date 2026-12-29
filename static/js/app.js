@@ -1710,8 +1710,13 @@ function reviewNodes(d) {
       "Gleicher Absender, gleiches Datum und gleicher Betrag. Alle Zeilen zählen in der Summe.",
       d.duplicates.map(rows => rows.map(line).join("  =  "))),
   ].filter(Boolean);
-  if (!groups.length) return [paragraph(`${d.rows} Belege geprüft: keine fehlenden Beträge und keine Doppelten gefunden.`)];
-  return [paragraph("Vor der Weitergabe prüfen und in der Excel korrigieren:"), ...groups];
+  const others = d.other_years ? [paragraph(d.other_years === 1
+    ? "1 Zeile mit Rechnungsdatum in einem anderen Jahr ist nicht mitgeprüft."
+    : `${d.other_years} Zeilen mit Rechnungsdatum in anderen Jahren sind nicht mitgeprüft.`)] : [];
+  if (!groups.length) {
+    return [paragraph(`${d.rows} Belege geprüft: keine fehlenden Beträge und keine Doppelten gefunden.`), ...others];
+  }
+  return [paragraph("Vor der Weitergabe prüfen und in der Excel korrigieren:"), ...groups, ...others];
 }
 
 // --- Paket für Steuerberater --------------------------------------------

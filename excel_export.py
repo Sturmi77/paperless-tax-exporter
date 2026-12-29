@@ -259,6 +259,15 @@ def _repair_foreign_links(ws, year_dir: str, unc_base: str = "") -> int:
     return repaired
 
 
+def _tax_year(ws, excel_path):
+    """Steuerjahr aus „SUMME 2026“ in A1, sonst aus dem Dateinamen. Sonst None."""
+    for text in (ws["A1"].value, os.path.basename(excel_path)):
+        match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", str(text or ""))
+        if match:
+            return match.group()
+    return None
+
+
 def make_download_copy(excel_path, target, output_dir, unc_base) -> None:
     """
     Kopie für den Download. Sie liegt beim Öffnen nicht im Jahresordner, daher
@@ -270,8 +279,7 @@ def make_download_copy(excel_path, target, output_dir, unc_base) -> None:
     _upgrade_old_links(ws)
     own_folder = os.path.relpath(os.path.dirname(os.path.abspath(excel_path)),
                                  os.path.abspath(output_dir))
-    year = next((m.group() for text in (ws["A1"].value, os.path.basename(excel_path))
-                 if (m := re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", str(text or "")))), None)
+    year = _tax_year(ws, excel_path)
     folders = [own_folder] + ([year] if year else [])
     for row in range(5, ws.max_row + 1):
         cell = ws.cell(row=row, column=10)
@@ -436,7 +444,11 @@ def review_excel(excel_path) -> dict:
     """
     Sucht Zeilen, die vor der Weitergabe zu prüfen sind. Ändert nichts.
 
-    Rückgabe: {"rows": Anzahl Belegzeilen,
+    Zeilen, deren Rechnungs- und Zahlungsdatum in anderen Jahren liegen, zählen
+    nur unter "other_years". In selbst nummerierten Dateien zählt jede Zeile.
+
+    Rückgabe: {"rows": Anzahl geprüfter Belegzeilen,
+               "other_years": Anzahl Zeilen aus anderen Jahren,
                "missing": ohne Betrag oder mit Text statt Zahl,
                "whole": KI-Beträge ohne Nachkommastellen,
                "duplicates": Gruppen mit gleichem Absender, Datum und Betrag}
@@ -447,7 +459,8 @@ def review_excel(excel_path) -> dict:
     ws = _get_invoice_sheet(wb)
     header = _header_map(ws)
     col = {key: header.get(name, default) for key, name, default in (
-        ("beleg_nr", "beleg-nr.", 1), ("datum", "re-dat", 2), ("absender", "absender", 5),
+        ("beleg_nr", "beleg-nr.", 1), ("datum", "re-dat", 2),
+        ("zahlung", "zahlungs- datum", 3), ("absender", "absender", 5),
         ("beschreibung", "beschreibung", 6), ("betrag", "rechnungssumme", 8),
         ("voll", "rechnungs- summe inkl. privatanteil", 9))}
 
@@ -464,10 +477,21 @@ def review_excel(excel_path) -> dict:
                for key in ("beleg_nr", "absender", "beschreibung")},
         }
 
-    rows, missing, whole = 0, [], []
+    year = None if _numbering(ws)[0] else _tax_year(ws, excel_path)
+
+    def other_year(row):
+        created = _parse_excel_date(value(row, "datum"))
+        paid    = _parse_excel_date(value(row, "zahlung"))
+        return bool(year and created and str(created.year) != year
+                    and not (paid and str(paid.year) == year))
+
+    rows, others, missing, whole = 0, set(), [], []
     for row in range(5, ws.max_row + 1):
         amount, full = value(row, "betrag"), value(row, "voll")
         if all(_cell_is_blank(value(row, key)) for key in col):
+            continue
+        if other_year(row):
+            others.add(row)
             continue
         rows += 1
         is_text = isinstance(amount, str) and amount.strip() and not amount.strip().startswith("=")
@@ -478,9 +502,10 @@ def review_excel(excel_path) -> dict:
             if comment and comment.text.startswith(OCR_COMMENT):
                 whole.append(entry(row))
     duplicates = [[entry(row) for row in group] for group in _duplicate_rows(
-        ws, col["absender"], col["datum"], col["betrag"])]
+        ws, col["absender"], col["datum"], col["betrag"])
+        if not others.issuperset(group)]
     wb.close()
-    return {"rows": rows, "missing": missing, "whole": whole, "duplicates": duplicates}
+    return {"rows": rows, "other_years": len(others), "missing": missing, "whole": whole, "duplicates": duplicates}
 
 
 def mark_possible_duplicates(excel_path) -> list:

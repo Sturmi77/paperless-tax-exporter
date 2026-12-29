@@ -40,7 +40,7 @@ def rows(entries):
 
 
 def test_clean_file_has_no_hints(xlsx):
-    assert review_excel(xlsx) == {"rows": 5, "missing": [], "whole": [], "duplicates": []}
+    assert review_excel(xlsx) == {"rows": 5, "other_years": 0, "missing": [], "whole": [], "duplicates": []}
 
 
 def test_missing_and_text_amounts(xlsx):
@@ -55,6 +55,30 @@ def test_whole_amount_only_with_ai_comment(xlsx):
     fill(xlsx, H5=1640)
     fill(xlsx, comment=OCR_COMMENT, H6=323, H7=61.1)
     assert rows(review_excel(xlsx)["whole"]) == [6]
+
+
+def test_rows_from_other_years_are_only_counted(xlsx):
+    fill(xlsx, B5="2019-05-01", H5=None, B6="01.02.2024", H6="12,50", B7=None, H7=None, H8=None)
+    result = review_excel(xlsx)
+    assert (result["rows"], result["other_years"]) == (3, 2)
+    assert rows(result["missing"]) == [7, 8]   # ohne Datum wird weiter gemeldet
+
+
+def test_old_invoice_paid_in_tax_year_is_checked(xlsx):
+    fill(xlsx, B5="2024-12-20", C5="2025-01-10", H5=None, B6="2024-12-20", C6="2024-12-22", H6=None)
+    result = review_excel(xlsx)
+    assert rows(result["missing"]) == [5] and result["other_years"] == 1
+
+
+def test_duplicates_of_other_years_are_left_out(xlsx):
+    fill(xlsx, E5="X", E6="X", B5="2020-03-01", B6="2020-03-01", H5=5, H6=5)
+    assert review_excel(xlsx)["duplicates"] == []
+
+
+def test_own_numbers_check_every_row(xlsx):
+    fill(xlsx, A5=901, J5="00001_Beleg_1.pdf", B5="2019-05-01", H5=None)
+    result = review_excel(xlsx)
+    assert rows(result["missing"]) == [5] and result["other_years"] == 0
 
 
 def test_duplicates_are_grouped(xlsx):
