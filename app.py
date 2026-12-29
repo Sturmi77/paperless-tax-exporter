@@ -1012,7 +1012,7 @@ def api_download_excel():
     if not WINDOWS_UNC_PATH:
         return send_file(path, as_attachment=True, download_name=name)
     copy = io.BytesIO()
-    make_download_copy(path, copy, os.path.basename(os.path.dirname(path)), WINDOWS_UNC_PATH)
+    make_download_copy(path, copy, OUTPUT_DIR, WINDOWS_UNC_PATH)
     copy.seek(0)
     return send_file(copy, as_attachment=True, download_name=name)
 

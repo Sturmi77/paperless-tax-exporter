@@ -113,7 +113,7 @@ def test_download_links_point_to_share_and_original_stays(excel, tmp_path, monke
 
 def test_returned_copy_gets_relative_links_and_packs(excel, tmp_path):
     copy = tmp_path / "copy.xlsx"
-    make_download_copy(str(excel), str(copy), "2026", UNC)
+    make_download_copy(str(excel), str(copy), str(tmp_path), UNC)
     result = build_package(str(copy), "Rechnungsaufstellung_2026.xlsx", str(tmp_path))
     assert result["linked"] == 4 and not result["missing"]
 
@@ -129,6 +129,7 @@ def test_unrelated_links_stay(excel):
     ws = wb.worksheets[0]
     ws["J5"].hyperlink = "https://example.org/2026/x.pdf"
     ws["J6"].hyperlink = "Weg/2026/../../x.pdf"
+    ws["J7"].hyperlink = "https://example.org/2026/Sub/Belege/00002_Beleg%20%23ä.pdf"
     wb.save(excel)
     assert repair_links(str(excel), [], {}, "2026") == (0, 0)
 
@@ -139,3 +140,36 @@ def test_encoded_umlauts_from_older_versions_are_repaired(excel):
     wb.save(excel)
     assert repair_links(str(excel), [], {}, "2026") == (0, 1)
     assert _sheet(excel)["J5"].hyperlink.target == "Sub/Belege/00004_Beleg%20%23ä.pdf"
+
+
+def test_custom_subtotal_survives_append(excel):
+    wb = openpyxl.load_workbook(excel)
+    wb.worksheets[0]["H1"] = "=SUBTOTAL(109,H5:H8)*2"
+    wb.save(excel)
+    append_to_excel([_doc(9, "2026-02-02")], {}, str(excel), "2026")
+    assert _sheet(excel)["H1"].value == "=SUBTOTAL(109,H5:H8)*2"
+
+
+def test_changed_blank_selection_in_year_filter_stays(excel):
+    apply_year_filter(str(excel), "2026")
+    wb = openpyxl.load_workbook(excel)
+    ws = wb.worksheets[0]
+    ws.tables["Tabelle1"].autoFilter.filterColumn[0].filters.blank = None
+    ws.row_dimensions[5].hidden = True
+    wb.save(excel)
+    assert apply_year_filter(str(excel), "2026") is None
+    assert _sheet(excel).row_dimensions[5].hidden
+
+
+def test_download_of_uploaded_excel_uses_its_year(excel, tmp_path):
+    uploads = tmp_path / "_uploads"
+    uploads.mkdir()
+    uploaded = uploads / "bearbeitet.xlsx"
+    uploaded.write_bytes(excel.read_bytes())
+    wb = openpyxl.load_workbook(uploaded)
+    wb.worksheets[0]["J6"].hyperlink = "Belege/gibt es nicht.pdf"
+    wb.save(uploaded)
+    make_download_copy(str(uploaded), str(tmp_path / "copy.xlsx"), str(tmp_path), UNC)
+    ws = _sheet(tmp_path / "copy.xlsx")
+    assert ws["J5"].hyperlink.target.startswith("file:///" + UNC + "\\2026\\Sub\\Belege")
+    assert ws["J6"].hyperlink.target == "Belege/gibt es nicht.pdf"

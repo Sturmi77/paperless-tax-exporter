@@ -225,6 +225,8 @@ def _repair_foreign_links(ws, year_dir: str) -> int:
         cell = ws.cell(row=row, column=10)
         if not (cell.hyperlink and cell.hyperlink.target):
             continue
+        if re.match(r"(?!file:)[a-z][a-z0-9+.-]+:", cell.hyperlink.target, re.IGNORECASE):
+            continue  # Webadressen gehören dem Benutzer
         path = re.sub(r"[\\/]+", "/", unquote(cell.hyperlink.target))
         if os.path.isfile(os.path.join(year_dir, path)):
             if (re.search(r"%[89A-F]", cell.hyperlink.target, re.IGNORECASE)
@@ -240,21 +242,32 @@ def _repair_foreign_links(ws, year_dir: str) -> int:
     return repaired
 
 
-def make_download_copy(excel_path, target, year_label, unc_base) -> None:
+def make_download_copy(excel_path, target, output_dir, unc_base) -> None:
     """
     Kopie für den Download. Sie liegt beim Öffnen nicht im Jahresordner, daher
-    zeigen ihre Links auf den vollen Pfad der Freigabe.
+    zeigen ihre Links auf den vollen Pfad der Freigabe. Hochgeladene Dateien
+    liegen außerhalb des Jahresordners, dort zählt das Jahr aus Zelle A1.
     """
     wb = openpyxl.load_workbook(excel_path)
     ws = _get_invoice_sheet(wb)
     _upgrade_old_links(ws)
-    base = unc_base.rstrip("\\") + f"\\{year_label}\\"
+    own_folder = os.path.relpath(os.path.dirname(os.path.abspath(excel_path)),
+                                 os.path.abspath(output_dir))
+    year = next((m.group() for text in (ws["A1"].value, os.path.basename(excel_path))
+                 if (m := re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", str(text or "")))), None)
+    folders = [own_folder] + ([year] if year else [])
     for row in range(5, ws.max_row + 1):
         cell = ws.cell(row=row, column=10)
         link = cell.hyperlink.target if cell.hyperlink else None
         if link and not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[\\/]", link):
+            paths = [os.path.normpath(os.path.join(f, unquote(link))) for f in folders]
+            path = next((p for p in paths if not p.startswith("..")
+                         and os.path.isfile(os.path.join(output_dir, p))), None)
+            if path is None:
+                continue  # kein Beleg dazu vorhanden
             text = cell.value
-            cell.hyperlink = "file:///" + _encode_link(base + unquote(link).replace("/", "\\"))
+            full = unc_base.rstrip("\\") + "\\" + path.replace("/", "\\")
+            cell.hyperlink = "file:///" + _encode_link(full)
             cell.value = text
     wb.save(target)
     wb.close()
@@ -289,13 +302,6 @@ def apply_year_filter(excel_path, year_label):
             return None
 
         active = tbl.autoFilter.filterColumn if tbl.autoFilter is not None else []
-        ours = (len(active) == 1 and active[0].colId == date_col - min_col
-                and active[0].filters is not None
-                and [(g.year, g.dateTimeGrouping) for g in active[0].filters.dateGroupItem]
-                == [(year, "year")])
-        if active and not ours:
-            return None
-
         hide, texts, in_year = [], [], 0
         for row in range(min_row + 1, max_row + 1):
             value = ws.cell(row=row, column=date_col).value
@@ -306,7 +312,14 @@ def apply_year_filter(excel_path, year_label):
                     hide.append(row)
             elif value not in (None, ""):
                 texts.append(str(value))
-        if not in_year:
+
+        # Hat der Benutzer die Auswahl geändert, z. B. Leere abgewählt, bleibt sie
+        ours = (len(active) == 1 and active[0].colId == date_col - min_col
+                and active[0].filters is not None and bool(active[0].filters.blank)
+                and set(active[0].filters.filter) == set(texts)
+                and [(g.year, g.dateTimeGrouping) for g in active[0].filters.dateGroupItem]
+                == [(year, "year")])
+        if not in_year or (active and not ours):
             return None
 
         if ours:
@@ -951,9 +964,10 @@ def append_to_excel(new_documents, pdf_map, excel_path, year_label,
     new_last_row = insert_start + len(sorted_new) - 1
     h1 = ws["H1"]
     h1_val = h1.value
-    if h1_val is None or (
-        isinstance(h1_val, str) and h1_val.strip().upper().startswith(("=SUM", "=SUBTOTAL(109,"))
-    ):
+    if h1_val is None or (isinstance(h1_val, str) and (
+        h1_val.strip().upper().startswith("=SUM")
+        or re.fullmatch(r"=SUBTOTAL\(109,H\d+:H\d+\)", h1_val.strip().upper())
+    )):
         ws["H1"] = _sum_formula(5, new_last_row)
         ws["H1"].number_format = NUMBER_FORMAT
         ws["H1"].font          = Font(bold=True, size=11, color=COLOR_SUM_FONT)
