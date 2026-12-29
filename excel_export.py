@@ -18,12 +18,13 @@ import os
 import re
 from datetime import datetime, date
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import unquote
 import openpyxl
 from openpyxl.styles import (
     Font, PatternFill, Alignment, Border, Side
 )
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.filters import AutoFilter, DateGroupItem, FilterColumn, Filters
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 
@@ -182,7 +183,15 @@ def _write_link(cell, filename, year_label, unc_base=None, subfolder: str = "",
 def _set_relative_link(cell, rel_path: str, text: Optional[str] = None) -> None:
     """rel_path: Pfad ab dem Ordner der Excel-Datei, mit / getrennt."""
     cell.value = text or rel_path.split("/")[-1]
-    cell.hyperlink = quote(rel_path)  # sonst brechen Namen mit # oder %
+    cell.hyperlink = _encode_link(rel_path)
+
+
+def _encode_link(path: str) -> str:
+    """
+    Kodiert nur, was den Link sonst bricht. Umlaute bleiben, wie sie sind:
+    Excel liest %C3%BC nicht als ü und findet die Datei dann nicht.
+    """
+    return path.replace("%", "%25").replace("#", "%23").replace(" ", "%20")
 
 
 # Link-Formel früherer Versionen
@@ -202,6 +211,122 @@ def _upgrade_old_links(ws) -> int:
             _set_relative_link(cell, re.sub(r"\\+", "/", match.group(1)))
             upgraded += 1
     return upgraded
+
+
+def _repair_foreign_links(ws, year_dir: str) -> int:
+    """
+    Stellt Links wieder her, die nicht ab dem Jahresordner gelten. Das passiert,
+    wenn eine heruntergeladene oder woanders gespeicherte Excel zurückkommt.
+    Kodierte Umlaute früherer Versionen werden ebenfalls ersetzt.
+    """
+    repaired = 0
+    marker = f"/{os.path.basename(year_dir)}/"
+    for row in range(5, ws.max_row + 1):
+        cell = ws.cell(row=row, column=10)
+        if not (cell.hyperlink and cell.hyperlink.target):
+            continue
+        path = re.sub(r"[\\/]+", "/", unquote(cell.hyperlink.target))
+        if os.path.isfile(os.path.join(year_dir, path)):
+            if (re.search(r"%[89A-F]", cell.hyperlink.target, re.IGNORECASE)
+                    and not os.path.isabs(path)):
+                _set_relative_link(cell, path, str(cell.value or "") or None)
+                repaired += 1
+            continue
+        _, found, rel_path = ("/" + path).partition(marker)
+        if (found and ".." not in rel_path.split("/")
+                and os.path.isfile(os.path.join(year_dir, rel_path))):
+            _set_relative_link(cell, rel_path, str(cell.value or "") or None)
+            repaired += 1
+    return repaired
+
+
+def make_download_copy(excel_path, target, year_label, unc_base) -> None:
+    """
+    Kopie für den Download. Sie liegt beim Öffnen nicht im Jahresordner, daher
+    zeigen ihre Links auf den vollen Pfad der Freigabe.
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    _upgrade_old_links(ws)
+    base = unc_base.rstrip("\\") + f"\\{year_label}\\"
+    for row in range(5, ws.max_row + 1):
+        cell = ws.cell(row=row, column=10)
+        link = cell.hyperlink.target if cell.hyperlink else None
+        if link and not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[\\/]", link):
+            text = cell.value
+            cell.hyperlink = "file:///" + _encode_link(base + unquote(link).replace("/", "\\"))
+            cell.value = text
+    wb.save(target)
+    wb.close()
+
+
+def _sum_formula(first_row: int, last_row: int) -> str:
+    """Summe der sichtbaren Zeilen, damit sie zum Jahresfilter passt."""
+    return f"=SUBTOTAL(109,H{first_row}:H{last_row})"
+
+
+def apply_year_filter(excel_path, year_label):
+    """
+    Filtert die Spalte Re-Dat auf das Steuerjahr. Zeilen ohne lesbares Datum
+    bleiben sichtbar. Eigene Filter des Benutzers bleiben unverändert.
+    Rückgabe: Anzahl ausgeblendeter Zeilen, None ohne Jahresfilter.
+    """
+    if not re.fullmatch(r"\d{4}", str(year_label)):
+        return None
+    year = int(year_label)
+    wb = openpyxl.load_workbook(excel_path)
+    try:
+        ws = _get_invoice_sheet(wb)
+        tbl = _find_invoice_table(ws)
+        if tbl is None:
+            return None
+        from openpyxl.utils import range_boundaries
+        min_col, min_row, max_col, max_row = range_boundaries(tbl.ref)
+        date_col = next((c for c in range(min_col, max_col + 1)
+                         if str(ws.cell(row=min_row, column=c).value or "")
+                         .strip().lower().startswith("re-dat")), None)
+        if date_col is None:
+            return None
+
+        active = tbl.autoFilter.filterColumn if tbl.autoFilter is not None else []
+        ours = (len(active) == 1 and active[0].colId == date_col - min_col
+                and active[0].filters is not None
+                and [(g.year, g.dateTimeGrouping) for g in active[0].filters.dateGroupItem]
+                == [(year, "year")])
+        if active and not ours:
+            return None
+
+        hide, texts, in_year = [], [], 0
+        for row in range(min_row + 1, max_row + 1):
+            value = ws.cell(row=row, column=date_col).value
+            if isinstance(value, (datetime, date)):
+                if value.year == year:
+                    in_year += 1
+                else:
+                    hide.append(row)
+            elif value not in (None, ""):
+                texts.append(str(value))
+        if not in_year:
+            return None
+
+        if ours:
+            for row in range(min_row + 1, max_row + 1):
+                ws.row_dimensions[row].hidden = False
+        for row in hide:
+            ws.row_dimensions[row].hidden = True
+        tbl.autoFilter = AutoFilter(ref=tbl.ref, filterColumn=[FilterColumn(
+            colId=date_col - min_col,
+            filters=Filters(blank=True, filter=sorted(set(texts)), dateGroupItem=[
+                DateGroupItem(year=year, dateTimeGrouping="year")]))])
+
+        # Eigene Summe älterer Dateien würde ausgeblendete Zeilen mitzählen
+        match = re.fullmatch(r"=SUM\(H(\d+):H(\d+)\)", str(ws["H1"].value or ""))
+        if match:
+            ws["H1"].value = _sum_formula(int(match.group(1)), int(match.group(2)))
+        wb.save(excel_path)
+        return len(hide)
+    finally:
+        wb.close()
 
 
 def get_docs_missing_link(excel_path, documents) -> list:
@@ -245,6 +370,8 @@ def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
             cell_k.border    = BORDER
         added += 1
     upgraded = _upgrade_old_links(ws)
+    if hyperlink_mode != "unc":
+        upgraded += _repair_foreign_links(ws, os.path.dirname(os.path.abspath(excel_path)))
     if added or upgraded:
         wb.save(excel_path)
     wb.close()
@@ -509,7 +636,7 @@ def create_excel(documents, pdf_map, output_path, year_label,
     ws.add_table(table)
 
     # Summenformel (Spalte H = Rechnungssumme)
-    ws["H1"] = f"=SUM(H{data_start_row}:H{last_data_row})"
+    ws["H1"] = _sum_formula(data_start_row, last_data_row)
     ws["H1"].number_format = NUMBER_FORMAT
     ws["H1"].font          = Font(bold=True, size=11, color=COLOR_SUM_FONT)
     ws["H1"].fill          = PatternFill("solid", fgColor=COLOR_SUM_BG)
@@ -816,9 +943,9 @@ def append_to_excel(new_documents, pdf_map, excel_path, year_label,
     h1 = ws["H1"]
     h1_val = h1.value
     if h1_val is None or (
-        isinstance(h1_val, str) and h1_val.strip().upper().startswith("=SUM")
+        isinstance(h1_val, str) and h1_val.strip().upper().startswith(("=SUM", "=SUBTOTAL(109,"))
     ):
-        ws["H1"] = f"=SUM(H5:H{new_last_row})"
+        ws["H1"] = _sum_formula(5, new_last_row)
         ws["H1"].number_format = NUMBER_FORMAT
         ws["H1"].font          = Font(bold=True, size=11, color=COLOR_SUM_FONT)
         ws["H1"].fill          = PatternFill("solid", fgColor=COLOR_SUM_BG)

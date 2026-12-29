@@ -17,6 +17,7 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 - Mögliche Doppelbelege (gleicher Absender, Datum und Betrag) werden nach der OCR-Analyse in Spalte A markiert
 
 ### Geändert
+- Spalte „Re-Dat“ ist nach dem Export auf das Steuerjahr gefiltert. Die Summe in H1 zählt nur noch sichtbare Zeilen (`SUBTOTAL`), auch bei eigenen Filtern
 - Oberfläche in drei Schritten pro Steuerjahr. Die Excel des Jahres ist in Schritt 2 und 3 vorausgewählt, Spezialfunktionen stehen unter „Auswahl ändern“
 - „Vollständiger Export“ heißt „Belege holen“. Der Dialog bei vorhandener Excel entfällt, sie wird weiterhin nur ergänzt
 - Dokumenttyp „Rechnungen“ ist vorausgewählt. Ohne Auswahl warnt die Oberfläche, dass alle Dokumente übernommen werden
@@ -30,6 +31,8 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 - `OLLAMA_MODEL` muss exakt einem installierten Modell entsprechen, bisher genügte der gleiche Namensanfang
 
 ### Behoben
+- Excel konnte Links auf Dateien mit Umlauten nicht öffnen, auch nicht im Paket für den Steuerberater. Vorhandene Links werden beim nächsten Lauf mit PDF-Download repariert
+- Links in der heruntergeladenen Excel liefen ins Leere, weil die Belege nicht neben der Kopie liegen. Sie zeigen dort jetzt auf die Freigabe
 - Nach einem Fehler fehlten Meldung und Rückweg zur Übersicht
 - Laufender Export wird nach dem Neuladen und in weiteren Fenstern angezeigt
 - Beim „Vollständigen Export“ konnte die Anzeige zwischen Download und Beträgen zu früh enden

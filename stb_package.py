@@ -31,6 +31,8 @@ README_TEXT = """Steuerunterlagen {year}
    damit Summen berechnet werden.
 3. Excel-Datei und Ordner "Belege" immer zusammen lassen. Die Excel-Datei darf
    bearbeitet, sortiert und gespeichert werden.
+4. Die Spalte "Re-Dat" kann auf das Steuerjahr gefiltert sein. Die Summe zählt
+   nur sichtbare Zeilen.
 
 Zeilen: {rows}, davon mit Beleg: {linked}
 """
