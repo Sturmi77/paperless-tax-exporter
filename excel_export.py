@@ -170,6 +170,7 @@ def _write_link(cell, filename, year_label, unc_base=None, subfolder: str = "",
     sichtbar. Eine Formel wäre dort leer.
     """
     if hyperlink_mode == "unc":
+        cell.hyperlink = None  # ein alter Link hätte Vorrang vor der Formel
         unc_path = _build_unc_path(unc_base, year_label, filename, subfolder)
         cell.value = f'=HYPERLINK("{unc_path}","{filename}")' if unc_base else filename
     else:
@@ -213,14 +214,30 @@ def _upgrade_old_links(ws) -> int:
     return upgraded
 
 
-def _repair_foreign_links(ws, year_dir: str) -> int:
+def path_in_year(path: str, year: str, unc_base: str = ""):
+    """
+    Pfad eines Links ab dem Jahresordner, mit / getrennt. None, wenn er in einen
+    fremden Ordner zeigt. Absolute Pfade gelten nur unter der eigenen Freigabe.
+    """
+    path = re.sub(r"[\\/]+", "/", re.sub(r"^file:", "", path, flags=re.IGNORECASE))
+    if re.match(r"/|[A-Za-z]:", path):
+        base = re.sub(r"[\\/]+", "/", f"{unc_base}/{year}/").lstrip("/")
+        path = path.lstrip("/")
+        if not unc_base or not path.lower().startswith(base.lower()):
+            return None
+        return path[len(base):]
+    # Excel macht beim Speichern daneben daraus z. B. steuerberater/2026/Belege/…
+    _, found, rest = ("/" + path).partition(f"/{year}/")
+    return rest if found else path
+
+
+def _repair_foreign_links(ws, year_dir: str, unc_base: str = "") -> int:
     """
     Stellt Links wieder her, die nicht ab dem Jahresordner gelten. Das passiert,
     wenn eine heruntergeladene oder woanders gespeicherte Excel zurückkommt.
     Kodierte Umlaute früherer Versionen werden ebenfalls ersetzt.
     """
     repaired = 0
-    marker = f"/{os.path.basename(year_dir)}/"
     for row in range(5, ws.max_row + 1):
         cell = ws.cell(row=row, column=10)
         if not (cell.hyperlink and cell.hyperlink.target):
@@ -234,8 +251,8 @@ def _repair_foreign_links(ws, year_dir: str) -> int:
                 _set_relative_link(cell, path, str(cell.value or "") or None)
                 repaired += 1
             continue
-        _, found, rel_path = ("/" + path).partition(marker)
-        if (found and ".." not in rel_path.split("/")
+        rel_path = path_in_year(path, os.path.basename(year_dir), unc_base)
+        if (rel_path and ".." not in rel_path.split("/")
                 and os.path.isfile(os.path.join(year_dir, rel_path))):
             _set_relative_link(cell, rel_path, str(cell.value or "") or None)
             repaired += 1
@@ -385,7 +402,8 @@ def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
             continue
         _write_link(cell_j, filename, year_label, unc_base, subfolder, hyperlink_mode)
         cell_k = ws.cell(row=row, column=11) if has_text_path else None
-        if cell_k is not None and unc_base and _cell_is_empty(cell_k):
+        if cell_k is not None and unc_base and (
+                _cell_is_empty(cell_k) or row in replace_rows):
             cell_k.value     = _build_unc_path(unc_base, year_label, filename, subfolder)
             cell_k.font      = Font(size=9, color="666666")
             cell_k.alignment = Alignment(horizontal="left", vertical="center")
@@ -393,7 +411,8 @@ def repair_links(excel_path, documents, pdf_map, year_label, unc_base=None,
         added += 1
     upgraded = _upgrade_old_links(ws)
     if hyperlink_mode != "unc":
-        upgraded += _repair_foreign_links(ws, os.path.dirname(os.path.abspath(excel_path)))
+        upgraded += _repair_foreign_links(
+            ws, os.path.dirname(os.path.abspath(excel_path)), unc_base or "")
     if added or upgraded:
         wb.save(excel_path)
     wb.close()

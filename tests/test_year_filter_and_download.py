@@ -119,9 +119,9 @@ def test_returned_copy_gets_relative_links_and_packs(excel, tmp_path):
 
     original = [_sheet(excel).cell(r, 10).hyperlink.target for r in range(5, 9)]
     os.replace(copy, excel)
-    assert repair_links(str(excel), [], {}, "2026") == (0, 4)
+    assert repair_links(str(excel), [], {}, "2026", unc_base=UNC) == (0, 4)
     assert [_sheet(excel).cell(r, 10).hyperlink.target for r in range(5, 9)] == original
-    assert repair_links(str(excel), [], {}, "2026") == (0, 0)
+    assert repair_links(str(excel), [], {}, "2026", unc_base=UNC) == (0, 0)
 
 
 def test_unrelated_links_stay(excel):
@@ -131,14 +131,14 @@ def test_unrelated_links_stay(excel):
     ws["J6"].hyperlink = "Weg/2026/../../x.pdf"
     ws["J7"].hyperlink = "https://example.org/2026/Sub/Belege/00002_Beleg%20%23ä.pdf"
     wb.save(excel)
-    assert repair_links(str(excel), [], {}, "2026") == (0, 0)
+    assert repair_links(str(excel), [], {}, "2026", unc_base=UNC) == (0, 0)
 
 
 def test_encoded_umlauts_from_older_versions_are_repaired(excel):
     wb = openpyxl.load_workbook(excel)
     wb.worksheets[0]["J5"].hyperlink = "Sub/Belege/00004_Beleg%20%23%C3%A4.pdf"
     wb.save(excel)
-    assert repair_links(str(excel), [], {}, "2026") == (0, 1)
+    assert repair_links(str(excel), [], {}, "2026", unc_base=UNC) == (0, 1)
     assert _sheet(excel)["J5"].hyperlink.target == "Sub/Belege/00004_Beleg%20%23ä.pdf"
 
 

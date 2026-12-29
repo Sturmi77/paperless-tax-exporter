@@ -5,12 +5,11 @@ Prüft Pfade vor dem Export: Zielordner, vorhandene Excel und ihre Beleg-Links.
 import os
 import re
 import tempfile
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import openpyxl
 
-from excel_export import _get_invoice_sheet
+from excel_export import _get_invoice_sheet, path_in_year
 from pdf_export import _is_complete_pdf
 from stb_package import _WEB_RE, _link_path
 
@@ -55,7 +54,7 @@ def check_target(output_dir: str, year: str, subfolder: str = "", unc_base: str 
 
     excel = os.path.join(year_dir, f"Rechnungsaufstellung_{year}.xlsx")
     if os.path.lexists(excel):
-        if not os.path.isfile(excel) or not zipfile.is_zipfile(excel):
+        if not _is_workbook(excel):
             errors.append(f"Die vorhandene Excel {excel} ist leer oder beschädigt.")
         elif not os.access(excel, os.W_OK):
             errors.append(f"Die vorhandene Excel {excel} ist schreibgeschützt.")
@@ -73,6 +72,17 @@ def check_target(output_dir: str, year: str, subfolder: str = "", unc_base: str 
     return errors, warnings
 
 
+def _is_workbook(path: str) -> bool:
+    """Öffnet die Mappe ganz, eine intakte ZIP-Hülle allein genügt nicht."""
+    try:
+        wb = openpyxl.load_workbook(path)
+        _get_invoice_sheet(wb)
+        wb.close()
+        return True
+    except Exception:
+        return False
+
+
 def _writable(folder: str, write_test: bool) -> bool:
     if not write_test:
         return os.access(folder, os.W_OK | os.X_OK)
@@ -83,19 +93,15 @@ def _writable(folder: str, write_test: bool) -> bool:
         return False
 
 
-def _resolve(path: str, year_dir: str):
+def _resolve(path: str, year_dir: str, unc_base: str):
     """Datei im Jahresordner zu einem Link. None, wenn er woandershin zeigt."""
-    marker = f"/{os.path.basename(year_dir)}/"
-    foreign = bool(re.match(r"/|[A-Za-z][A-Za-z0-9+.-]*:", path))
-    if not foreign:
+    if not re.match(r"/|[A-Za-z][A-Za-z0-9+.-]*:", path):
         direct = os.path.join(year_dir, *path.split("/"))
         if os.path.exists(direct):
             return direct if _inside(direct, year_dir) else None
-    _, found, rel_path = ("/" + path).partition(marker)
-    if found:
-        target = os.path.join(year_dir, *rel_path.split("/"))
-        return target if _inside(target, year_dir) else None
-    return None if foreign or not _inside(direct, year_dir) else direct
+    rel_path = path_in_year(path, os.path.basename(year_dir), unc_base)
+    target = os.path.join(year_dir, *rel_path.split("/")) if rel_path else ""
+    return target if target and _inside(target, year_dir) else None
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -113,7 +119,7 @@ def _pdf_problem(path: str, full: bool) -> str:
     return "PDF ist beschädigt" if full and not _is_complete_pdf(path) else ""
 
 
-def check_links(excel_path: str, full: bool = True) -> list:
+def check_links(excel_path: str, unc_base: str = "", full: bool = True) -> list:
     """
     Zeilen, deren Link auf kein brauchbares PDF im Jahresordner zeigt:
     [{row, beleg_nr, path, reason}]. Webadressen und fremde Ordner sind von
@@ -127,11 +133,9 @@ def check_links(excel_path: str, full: bool = True) -> list:
     for row in range(5, ws.max_row + 1):
         cell = ws.cell(row=row, column=10)
         path = _link_path(cell)
-        if path.lower().startswith("file:"):
-            path = "/" + path[5:].lstrip("/")
         if not path or _WEB_RE.match(path):
             continue
-        target = _resolve(path, year_dir)
+        target = _resolve(path, year_dir, unc_base)
         if target:
             links.append((row, ws.cell(row=row, column=1).value, path, target))
     wb.close()

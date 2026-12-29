@@ -1,6 +1,7 @@
 """Pfadprüfung vor dem Export und Kontrolle der Beleg-Links."""
 import os
 import sys
+import zipfile
 
 import openpyxl
 import pytest
@@ -9,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as app_module  # noqa: E402
 import path_check  # noqa: E402
-from excel_export import create_excel  # noqa: E402
+from excel_export import create_excel, repair_links  # noqa: E402
 from path_check import check_links, check_target  # noqa: E402
 
 UNC = r"\\NAS\share\steuer"
@@ -51,11 +52,14 @@ def test_links_are_checked_for_missing_empty_and_damaged_pdfs(excel):
     ("Alt/Belege/weg.pdf", True),
     ("https://example.org/2025/weg.pdf", False),    # nicht prüfbar
     (r"file:///\\ANDERE\share\privat.pdf", False),  # nicht prüfbar
+    (r"file:///\\ANDERE\share\2025\Belege\weg.pdf", False),
+    (r"file:///C:\Eigene\2025\Belege\weg.pdf", False),
+    ("steuer/2025/Belege/weg.pdf", True),
     ("../../geheim.pdf", False),                    # außerhalb des Jahresordners
 ])
 def test_link_targets(excel, target, broken):
     _set_link(excel, target)
-    assert (5 in [b["row"] for b in check_links(str(excel))]) is broken
+    assert (5 in [b["row"] for b in check_links(str(excel), UNC)]) is broken
 
 
 def test_target_is_fine_and_check_leaves_nothing_behind(tmp_path):
@@ -153,3 +157,35 @@ def test_export_reloads_broken_pdfs_and_reports_the_rest(client, excel, monkeypa
     assert app_module.job_status["warning"]
     app_module._job_status_reset("stage1")
     assert app_module.job_status["warning"] is None
+
+
+def test_damaged_workbook_in_intact_zip_is_refused(client, excel, tmp_path):
+    with zipfile.ZipFile(excel, "w") as zf:
+        zf.writestr("xl/workbook.xml", "<kaputt")
+    response = client.post("/api/start", json={**BODY, "subfolder": "Neu"})
+    assert response.status_code == 400 and "beschädigt" in response.get_json()["error"]
+    assert client.post("/api/preview", json=BODY).status_code == 400
+    assert not (tmp_path / "2025" / "Neu").exists()
+
+
+def test_foreign_share_with_same_year_is_never_replaced(excel):
+    foreign = r"file:///\\ANDERE\share\2025\Belege\00001_A.pdf"
+    _set_link(excel, foreign)
+    repair_links(str(excel), DOCS, {1: "00001_A.pdf"}, "2025", unc_base=UNC)
+    assert openpyxl.load_workbook(excel).active["J5"].hyperlink.target == foreign
+
+
+def test_replacing_a_link_updates_formula_and_copyable_path(tmp_path):
+    folder = tmp_path / "2025" / "Neu" / "Belege"
+    folder.mkdir(parents=True)
+    (folder / "00001_A.pdf").write_bytes(PDF)
+    path = str(tmp_path / "2025" / "Rechnungsaufstellung_2025.xlsx")
+    create_excel(DOCS[:1], {1: "00001_A.pdf"}, path, "2025", unc_base=UNC, include_text_path=True)
+    assert [b["row"] for b in check_links(path, UNC)] == [5]
+    repair_links(path, DOCS[:1], {1: "00001_A.pdf"}, "2025", unc_base=UNC, subfolder="Neu",
+                 hyperlink_mode="unc", include_text_path=True, replace_rows={5})
+    ws = openpyxl.load_workbook(path).active
+    new_path = UNC + r"\2025\Neu\Belege\00001_A.pdf"
+    assert ws["J5"].hyperlink is None and new_path in ws["J5"].value
+    assert ws["K5"].value == new_path
+    assert check_links(path, UNC) == []

@@ -400,7 +400,7 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
 
 def _report_broken_links(excel_path):
     """Kontrolle nach dem Export: Zeigt jeder Link auf ein brauchbares PDF?"""
-    broken = check_links(excel_path)
+    broken = check_links(excel_path, WINDOWS_UNC_PATH)
     for item in broken:
         _log(f"✗ Zeile {item['row']}: {item['reason']} ({item['path']})")
     if broken:
@@ -479,7 +479,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
             _log(f"{len(new_docs)} neue Belege werden hinzugefügt.")
             # Zeilen aus „Nur Excel“ oder nach fehlgeschlagenem Download haben keinen Link
             unlinked_docs = get_docs_missing_link(excel_path, docs)
-            broken_rows = {item["row"] for item in check_links(excel_path)}
+            broken_rows = {item["row"] for item in check_links(excel_path, WINDOWS_UNC_PATH)}
             if broken_rows:
                 broken_docs = get_docs_in_rows(excel_path, docs, broken_rows)
                 _log(f"{len(broken_rows)} Links führen zu keinem brauchbaren PDF, "
@@ -489,6 +489,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                 _log(f"{len(unlinked_docs)} vorhandene Belege ohne gültigen Link – PDFs werden nachgeholt.")
             elif not new_docs:
                 _, upgraded = repair_links(excel_path, docs, {}, year_label,
+                                           unc_base=WINDOWS_UNC_PATH,
                                            hyperlink_mode=HYPERLINK_MODE)
                 if upgraded:
                     _log(f"{upgraded} alte Links auf relative Links umgestellt.")
@@ -805,7 +806,7 @@ def api_preview():
                   "target": windows_folder(WINDOWS_UNC_PATH, year, subfolder)
                             if WINDOWS_UNC_PATH else ""}
         if result["excel_exists"]:
-            result["broken_links"] = len(check_links(excel_path, full=False))
+            result["broken_links"] = len(check_links(excel_path, WINDOWS_UNC_PATH, full=False))
         if docs and result["excel_exists"]:
             new_docs, _count = _split_new_documents(excel_path, docs)
             # Für „Absender fehlt“ zählt nur, ob in Paperless einer hinterlegt ist
