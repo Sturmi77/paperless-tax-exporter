@@ -851,7 +851,7 @@ async function checkExistsAndConfirm(yearLabel, mode) {
 }
 
 // --- Export starten ----------------------------------------------------
-async function startExport(mode) {
+async function startExport(mode, confirmOwnNumbers = false) {
   const from = $("date-from").value;
   const to   = $("date-to").value;
   if (!from || !to) {
@@ -895,6 +895,7 @@ async function startExport(mode) {
         ...selection, tag_names: tagNames,
         subfolder, mode,
         append_mode: appendMode,
+        confirm_own_numbers: confirmOwnNumbers,
       }),
     });
     if (res.status === 409) {
@@ -903,6 +904,9 @@ async function startExport(mode) {
     } else if (!res.ok) {
       const err = await res.json();
       resetUI();
+      if (err.needs_confirm && confirm(`${err.error}\n\nTrotzdem ergänzen?`)) {
+        return startExport(mode, true);
+      }
       showStartError(err.error || "Export konnte nicht gestartet werden.");
       return;
     }
@@ -1706,8 +1710,13 @@ function reviewNodes(d) {
       "Gleicher Absender, gleiches Datum und gleicher Betrag. Alle Zeilen zählen in der Summe.",
       d.duplicates.map(rows => rows.map(line).join("  =  "))),
   ].filter(Boolean);
-  if (!groups.length) return [paragraph(`${d.rows} Belege geprüft: keine fehlenden Beträge und keine Doppelten gefunden.`)];
-  return [paragraph("Vor der Weitergabe prüfen und in der Excel korrigieren:"), ...groups];
+  const others = d.other_years ? [paragraph(d.other_years === 1
+    ? "1 Zeile mit Rechnungsdatum in einem anderen Jahr ist nicht mitgeprüft."
+    : `${d.other_years} Zeilen mit Rechnungsdatum in anderen Jahren sind nicht mitgeprüft.`)] : [];
+  if (!groups.length) {
+    return [paragraph(`${d.rows} Belege geprüft: keine fehlenden Beträge und keine Doppelten gefunden.`), ...others];
+  }
+  return [paragraph("Vor der Weitergabe prüfen und in der Excel korrigieren:"), ...groups, ...others];
 }
 
 // --- Paket für Steuerberater --------------------------------------------

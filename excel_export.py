@@ -259,6 +259,15 @@ def _repair_foreign_links(ws, year_dir: str, unc_base: str = "") -> int:
     return repaired
 
 
+def _tax_year(ws, excel_path):
+    """Steuerjahr aus „SUMME 2026“ in A1, sonst aus dem Dateinamen. Sonst None."""
+    for text in (ws["A1"].value, os.path.basename(excel_path)):
+        match = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", str(text or ""))
+        if match:
+            return match.group()
+    return None
+
+
 def make_download_copy(excel_path, target, output_dir, unc_base) -> None:
     """
     Kopie für den Download. Sie liegt beim Öffnen nicht im Jahresordner, daher
@@ -270,8 +279,7 @@ def make_download_copy(excel_path, target, output_dir, unc_base) -> None:
     _upgrade_old_links(ws)
     own_folder = os.path.relpath(os.path.dirname(os.path.abspath(excel_path)),
                                  os.path.abspath(output_dir))
-    year = next((m.group() for text in (ws["A1"].value, os.path.basename(excel_path))
-                 if (m := re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", str(text or "")))), None)
+    year = _tax_year(ws, excel_path)
     folders = [own_folder] + ([year] if year else [])
     for row in range(5, ws.max_row + 1):
         cell = ws.cell(row=row, column=10)
@@ -308,7 +316,8 @@ def apply_year_filter(excel_path, year_label):
     try:
         ws = _get_invoice_sheet(wb)
         tbl = _find_invoice_table(ws)
-        if tbl is None:
+        # Eine selbst nummerierte Excel ist bearbeitet: Auswahl und Summe bleiben
+        if tbl is None or _numbering(ws)[0]:
             return None
         from openpyxl.utils import range_boundaries
         min_col, min_row, max_col, max_row = range_boundaries(tbl.ref)
@@ -435,7 +444,11 @@ def review_excel(excel_path) -> dict:
     """
     Sucht Zeilen, die vor der Weitergabe zu prüfen sind. Ändert nichts.
 
-    Rückgabe: {"rows": Anzahl Belegzeilen,
+    Zeilen, deren Rechnungs- und Zahlungsdatum in anderen Jahren liegen, zählen
+    nur unter "other_years". In selbst nummerierten Dateien zählt jede Zeile.
+
+    Rückgabe: {"rows": Anzahl geprüfter Belegzeilen,
+               "other_years": Anzahl Zeilen aus anderen Jahren,
                "missing": ohne Betrag oder mit Text statt Zahl,
                "whole": KI-Beträge ohne Nachkommastellen,
                "duplicates": Gruppen mit gleichem Absender, Datum und Betrag}
@@ -446,7 +459,8 @@ def review_excel(excel_path) -> dict:
     ws = _get_invoice_sheet(wb)
     header = _header_map(ws)
     col = {key: header.get(name, default) for key, name, default in (
-        ("beleg_nr", "beleg-nr.", 1), ("datum", "re-dat", 2), ("absender", "absender", 5),
+        ("beleg_nr", "beleg-nr.", 1), ("datum", "re-dat", 2),
+        ("zahlung", "zahlungs- datum", 3), ("absender", "absender", 5),
         ("beschreibung", "beschreibung", 6), ("betrag", "rechnungssumme", 8),
         ("voll", "rechnungs- summe inkl. privatanteil", 9))}
 
@@ -463,10 +477,21 @@ def review_excel(excel_path) -> dict:
                for key in ("beleg_nr", "absender", "beschreibung")},
         }
 
-    rows, missing, whole = 0, [], []
+    year = None if _numbering(ws)[0] else _tax_year(ws, excel_path)
+
+    def other_year(row):
+        created = _parse_excel_date(value(row, "datum"))
+        paid    = _parse_excel_date(value(row, "zahlung"))
+        return bool(year and created and str(created.year) != year
+                    and not (paid and str(paid.year) == year))
+
+    rows, others, missing, whole = 0, set(), [], []
     for row in range(5, ws.max_row + 1):
         amount, full = value(row, "betrag"), value(row, "voll")
         if all(_cell_is_blank(value(row, key)) for key in col):
+            continue
+        if other_year(row):
+            others.add(row)
             continue
         rows += 1
         is_text = isinstance(amount, str) and amount.strip() and not amount.strip().startswith("=")
@@ -477,9 +502,10 @@ def review_excel(excel_path) -> dict:
             if comment and comment.text.startswith(OCR_COMMENT):
                 whole.append(entry(row))
     duplicates = [[entry(row) for row in group] for group in _duplicate_rows(
-        ws, col["absender"], col["datum"], col["betrag"])]
+        ws, col["absender"], col["datum"], col["betrag"])
+        if not others.issuperset(group)]
     wb.close()
-    return {"rows": rows, "missing": missing, "whole": whole, "duplicates": duplicates}
+    return {"rows": rows, "other_years": len(others), "missing": missing, "whole": whole, "duplicates": duplicates}
 
 
 def mark_possible_duplicates(excel_path) -> list:
@@ -693,6 +719,94 @@ def create_excel(documents, pdf_map, output_path, year_label,
     return output_path
 
 
+_PDF_NAME_RE = re.compile(r'[^\\/"]+\.pdf', re.IGNORECASE)
+
+
+def _pdf_doc_id(cell):
+    """
+    Dokument-ID aus dem PDF-Namen in Spalte J, z. B. 58 aus „00058_Titel.pdf“.
+    Nur fünf Stellen mit führender Null sind eindeutig eine ID (ASN: vier Stellen).
+    """
+    text = unquote(cell.hyperlink.target or "") if cell.hyperlink else str(cell.value or "")
+    names = _PDF_NAME_RE.findall(text)
+    match = re.match(r"0(\d{4})_", names[0]) if names else None
+    return int(match.group(1)) if match else None
+
+
+def _numbering(ws) -> tuple:
+    """
+    (selbst nummeriert, Zeilen ohne erkennbare ID). Selbst nummeriert heißt:
+    Spalte A widerspricht mehrfach oder überwiegend den IDs in den PDF-Namen.
+    Später angehängte Zeilen mit echter ID ändern daran nichts.
+    """
+    same = other = unknown = 0
+    for row in range(5, ws.max_row + 1):
+        number = ws.cell(row=row, column=1).value
+        if number in (None, ""):
+            continue
+        doc_id = _pdf_doc_id(ws.cell(row=row, column=10))
+        if doc_id is None:
+            unknown += 1
+        elif str(number).strip() == str(doc_id):
+            same += 1
+        else:
+            other += 1
+    return other >= 3 or other > same, unknown
+
+
+def check_numbering(excel_path) -> tuple:
+    """Wie _numbering, für eine Datei."""
+    wb = openpyxl.load_workbook(excel_path)
+    try:
+        return _numbering(_get_invoice_sheet(wb))
+    finally:
+        wb.close()
+
+
+def find_known_documents(excel_path, documents) -> set:
+    """
+    IDs der Dokumente, die schon in der Excel stehen. In selbst nummerierten
+    Dateien zählt die Nummer in Spalte A nicht, dort gelten PDF-Name oder
+    Titel und Datum. Eine Zeile belegt dabei höchstens ein Dokument.
+    """
+    wb = openpyxl.load_workbook(excel_path)
+    ws = _get_invoice_sheet(wb)
+    matches = _match_docs_to_rows(ws, documents)
+    known, used = set(matches), set(matches.values())
+    own_numbers, _unknown = _numbering(ws)
+    by_number, by_title, in_names = {}, {}, set()
+    for row in range(5, ws.max_row + 1):
+        number = ws.cell(row=row, column=1).value
+        pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
+        if number is not None:
+            by_number.setdefault(str(number).strip(), []).append(pdf_id)
+        if pdf_id is not None:
+            in_names.add(pdf_id)  # auch wenn ein Beleg auf mehrere Zeilen aufgeteilt ist
+        elif row not in used:
+            key = (str(ws.cell(row=row, column=6).value or "").strip(),
+                   _parse_excel_date(ws.cell(row=row, column=2).value))
+            by_title.setdefault(key, []).append(row)
+    wb.close()
+
+    for doc in documents:
+        doc_id = doc.get("id")
+        if doc_id in known:
+            continue
+        if doc_id in in_names:
+            known.add(doc_id)
+            continue
+        if not own_numbers:
+            pdf_ids = by_number.get(str(doc.get("archive_serial_number") or doc_id), [])
+            if any(pdf_id in (None, doc_id) for pdf_id in pdf_ids):
+                known.add(doc_id)
+            continue
+        title, created = str(doc.get("title") or "").strip(), _parse_excel_date(doc.get("created"))
+        if title and created and by_title.get((title, created)):
+            by_title[title, created].pop()
+            known.add(doc_id)
+    return known
+
+
 def _match_docs_to_rows(ws, documents) -> dict:
     """
     Ordnet Paperless-Dokumente ihren Excel-Zeilen zu: {doc_id: Zeile}.
@@ -704,11 +818,21 @@ def _match_docs_to_rows(ws, documents) -> dict:
     """
     from pdf_export import _make_pdf_filename
 
+    own_numbers, _unknown = _numbering(ws)
     rows_by_key = {}
     for row in range(5, ws.max_row + 1):
         value = ws.cell(row=row, column=1).value
         if value is not None:
             rows_by_key.setdefault(str(value).strip(), []).append(row)
+        # Nach eigener Nummerierung steht die ID nur noch im PDF-Namen
+        pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
+        if pdf_id is not None and str(value).strip() != str(pdf_id):
+            rows_by_key.setdefault(str(pdf_id), []).append(row)
+        if own_numbers and pdf_id is None:
+            # Ohne ID im PDF-Namen bleiben nur Titel und Datum
+            key = (str(ws.cell(row=row, column=6).value or "").strip(),
+                   _parse_excel_date(ws.cell(row=row, column=2).value))
+            rows_by_key.setdefault(key, []).append(row)
 
     strong, weak = {}, {}
     for doc in documents:
@@ -724,18 +848,28 @@ def _match_docs_to_rows(ws, documents) -> dict:
                  _make_pdf_filename({**doc, "archive_serial_number": None})}
         file_re = re.compile(r"(?<!\d)(?:" + "|".join(map(re.escape, names)) + ")")
         created = _parse_excel_date(doc.get("created"))
+        if title and created:
+            keys.append((title, created))
 
         # Erst beide Nummern prüfen, dann entscheiden: Unter der neuen ASN kann
         # ein fremder Beleg mit gleichem Datum stehen.
         by_content, by_date = {}, []
         for key in keys:
             for row in rows_by_key.get(key, []):
+                pdf_id = _pdf_doc_id(ws.cell(row=row, column=10))
+                if pdf_id not in (None, doc_id):
+                    continue  # gehört laut PDF-Name zu einem anderen Dokument
                 same_title = bool(title) and str(
                     ws.cell(row=row, column=6).value or "").strip() == title
-                same_file = bool(file_re.search(
+                same_file = pdf_id == doc_id or bool(file_re.search(
                     str(ws.cell(row=row, column=10).value or "")))
                 same_date = created is not None and _parse_excel_date(
                     ws.cell(row=row, column=2).value) == created
+                # Eigene Nummern sagen nichts über das Dokument, und seine ID kann
+                # die ASN eines anderen Belegs mit gleichem Titel sein
+                if (own_numbers or key != primary) and not (
+                        same_file or (same_title and same_date)):
+                    continue
                 if same_title or same_file:
                     # PDF-Name (Nummer und Titel) vor Titel vor Datum
                     by_content[row] = (same_file, same_title, same_date)

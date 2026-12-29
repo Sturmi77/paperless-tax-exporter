@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
-                         append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
+                         append_to_excel, get_existing_doc_ids, check_numbering, find_known_documents, get_docs_needing_ocr, \
                          get_docs_missing_link, repair_links, make_download_copy, get_docs_in_rows, \
                          apply_year_filter, mark_possible_duplicates, review_excel, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
@@ -289,10 +289,24 @@ def enrich_documents_with_types(documents):
 
 def _split_new_documents(excel_path, documents) -> tuple:
     """(neue Dokumente, Anzahl Belege in der Excel) – für Export und Vorschau gleich."""
-    existing_ids = get_existing_doc_ids(excel_path)
-    new_docs = [d for d in documents
-                if str(d.get("archive_serial_number") or d.get("id")) not in existing_ids]
-    return new_docs, len(existing_ids)
+    known = find_known_documents(excel_path, documents)
+    return ([d for d in documents if d.get("id") not in known],
+            len(get_existing_doc_ids(excel_path)))
+
+
+def _numbering_hint(excel_path) -> str:
+    """Hinweis bei selbst nummerierter Excel, sonst leer."""
+    own_numbers, unknown = check_numbering(excel_path)
+    if not own_numbers:
+        return ""
+    hint = ("Diese Excel hat eigene Beleg-Nummern und ist vermutlich schon bearbeitet. "
+            "Neue Belege werden unten angehängt.")
+    if unknown == 1:
+        hint += " 1 Zeile lässt sich keinem Beleg sicher zuordnen, er könnte doppelt erscheinen."
+    elif unknown:
+        hint += (f" {unknown} Zeilen lassen sich keinem Beleg sicher zuordnen, "
+                 "diese könnten doppelt erscheinen.")
+    return hint
 
 
 # ── Stufe 0: Nur Excel (Issue #1) ─────────────────────────────────────
@@ -312,6 +326,8 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
         # Harte Regel: existierende Excel → immer Append (manuelle Arbeit schützen)
         if os.path.exists(excel_path):
             append_mode = True
+        # Vor dem Anhängen festhalten, neue Zeilen verändern das Verhältnis
+        own_numbers = append_mode and check_numbering(excel_path)[0]
 
         mode_label = "Nachtrag (nur Excel)" if append_mode else "Nur Excel"
         _log(f"{mode_label} – gestartet: {date_from} bis {date_to}")
@@ -380,7 +396,7 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
                           include_text_path=INCLUDE_TEXT_PATH,
                           progress_fn=_s0_progress)
             _log(f"Excel gespeichert: {excel_filename}")
-        _filter_year(excel_path, year_label, date_to)
+        _filter_year(excel_path, year_label, date_to, own_numbers)
 
         with job_lock:
             job_status.update({
@@ -413,9 +429,9 @@ def _report_broken_links(excel_path):
         _log("Alle Links auf Belege im Jahresordner geprüft: in Ordnung.")
 
 
-def _filter_year(excel_path, year_label, date_to):
+def _filter_year(excel_path, year_label, date_to, own_numbers=False):
     """Blendet Belege anderer Jahre aus. Nicht bei Zeiträumen über mehrere Jahre."""
-    if str(date_to)[:4] != str(year_label):
+    if own_numbers or str(date_to)[:4] != str(year_label):
         return
     hidden = apply_year_filter(excel_path, year_label)
     if hidden:
@@ -437,6 +453,8 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
         # Harte Regel: existierende Excel → immer Append
         if os.path.exists(excel_path):
             append_mode = True
+        # Vor dem Anhängen festhalten, neue Zeilen verändern das Verhältnis
+        own_numbers = append_mode and check_numbering(excel_path)[0]
 
         mode_label = "Nachtrag" if append_mode else "Export"
         _log(f"{mode_label} gestartet: {date_from} bis {date_to}")
@@ -493,7 +511,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                                            hyperlink_mode=HYPERLINK_MODE)
                 if upgraded:
                     _log(f"{upgraded} alte Links auf relative Links umgestellt.")
-                _filter_year(excel_path, year_label, date_to)
+                _filter_year(excel_path, year_label, date_to, own_numbers)
                 _report_broken_links(excel_path)
                 with job_lock:
                     job_status.update({"done": final, "running": not final, "excel_path": excel_path,
@@ -544,7 +562,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                          hyperlink_mode=HYPERLINK_MODE,
                          include_text_path=INCLUDE_TEXT_PATH)
             _log(f"Excel gespeichert: {excel_filename}")
-        _filter_year(excel_path, year_label, date_to)
+        _filter_year(excel_path, year_label, date_to, own_numbers)
         _report_broken_links(excel_path)
 
         with job_lock:
@@ -806,6 +824,9 @@ def api_preview():
                   "target": windows_folder(WINDOWS_UNC_PATH, year, subfolder)
                             if WINDOWS_UNC_PATH else ""}
         if result["excel_exists"]:
+            hint = _numbering_hint(excel_path)
+            if hint:
+                warnings.append(hint)
             result["broken_links"] = len(check_links(excel_path, WINDOWS_UNC_PATH, full=False))
         if docs and result["excel_exists"]:
             new_docs, _count = _split_new_documents(excel_path, docs)
@@ -854,6 +875,12 @@ def api_start():
     if errors:
         return jsonify({"error": "Export nicht gestartet, es wurde nichts geschrieben. "
                                  + " ".join(errors)}), 400
+    excel_file = os.path.join(OUTPUT_DIR, year_label, f"Rechnungsaufstellung_{year_label}.xlsx")
+    if (mode != "stage2" and data.get("confirm_own_numbers") is not True
+            and os.path.isfile(excel_file)):
+        hint = _numbering_hint(excel_file)
+        if hint:
+            return jsonify({"error": f"Export nicht gestartet. {hint}", "needs_confirm": True}), 400
 
     with job_lock:
         if job_status["running"]:
