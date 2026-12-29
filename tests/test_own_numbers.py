@@ -184,3 +184,21 @@ def test_row_found_by_title_and_date_gets_link_and_amount(excel):
     twin = _doc(105, "Ohne PDF-Nummer")
     assert get_docs_missing_link(str(excel), [DOCS[3], twin]) == []
     assert len(_known(excel, DOCS[3], twin)) == 1
+
+
+def test_id_equal_to_foreign_asn_is_not_known(tmp_path):
+    """Zeile mit ASN 4 und gleichem Titel verdeckt Dokument 4 mit ASN 900 nicht."""
+    path = tmp_path / "x.xlsx"
+    march = _doc(50, "Abo", "2025-03-01", asn=4)
+    create_excel([march], {50: _make_pdf_filename(march)}, str(path), "2025")
+    april = _doc(4, "Abo", "2025-04-01", asn=900)
+    assert _known(path, march) == {50}
+    assert _known(path, april) == set()
+    assert _known(path, march, april) == {50}
+    assert get_docs_needing_ocr(str(path), [april])[2] == [april]
+
+
+def test_later_asn_is_known_without_pdf(tmp_path):
+    path = tmp_path / "x.xlsx"
+    create_excel([_doc(7)], {}, str(path), "2025")
+    assert _known(path, _doc(7, asn=900)) == {7}

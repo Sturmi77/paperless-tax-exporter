@@ -865,8 +865,11 @@ def _match_docs_to_rows(ws, documents) -> dict:
                     str(ws.cell(row=row, column=10).value or "")))
                 same_date = created is not None and _parse_excel_date(
                     ws.cell(row=row, column=2).value) == created
-                if own_numbers and not (same_file or (same_title and same_date)):
-                    continue  # die eigene Nummer sagt nichts über das Dokument
+                # Eigene Nummern sagen nichts über das Dokument, und seine ID kann
+                # die ASN eines anderen Belegs mit gleichem Titel sein
+                if (own_numbers or key != primary) and not (
+                        same_file or (same_title and same_date)):
+                    continue
                 if same_title or same_file:
                     # PDF-Name (Nummer und Titel) vor Titel vor Datum
                     by_content[row] = (same_file, same_title, same_date)
