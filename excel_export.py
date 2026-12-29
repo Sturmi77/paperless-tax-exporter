@@ -711,7 +711,8 @@ def _pdf_doc_id(cell):
 def _numbering(ws) -> tuple:
     """
     (selbst nummeriert, Zeilen ohne erkennbare ID). Selbst nummeriert heißt:
-    Spalte A widerspricht überwiegend den IDs in den PDF-Namen.
+    Spalte A widerspricht mehrfach oder überwiegend den IDs in den PDF-Namen.
+    Später angehängte Zeilen mit echter ID ändern daran nichts.
     """
     same = other = unknown = 0
     for row in range(5, ws.max_row + 1):
@@ -725,7 +726,7 @@ def _numbering(ws) -> tuple:
             same += 1
         else:
             other += 1
-    return other > same, unknown
+    return other >= 3 or other > same, unknown
 
 
 def check_numbering(excel_path) -> tuple:
@@ -792,6 +793,7 @@ def _match_docs_to_rows(ws, documents) -> dict:
     """
     from pdf_export import _make_pdf_filename
 
+    own_numbers, _unknown = _numbering(ws)
     rows_by_key = {}
     for row in range(5, ws.max_row + 1):
         value = ws.cell(row=row, column=1).value
@@ -831,6 +833,8 @@ def _match_docs_to_rows(ws, documents) -> dict:
                     str(ws.cell(row=row, column=10).value or "")))
                 same_date = created is not None and _parse_excel_date(
                     ws.cell(row=row, column=2).value) == created
+                if own_numbers and not (same_file or (same_title and same_date)):
+                    continue  # die eigene Nummer sagt nichts über das Dokument
                 if same_title or same_file:
                     # PDF-Name (Nummer und Titel) vor Titel vor Datum
                     by_content[row] = (same_file, same_title, same_date)

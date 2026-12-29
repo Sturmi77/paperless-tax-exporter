@@ -326,6 +326,8 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
         # Harte Regel: existierende Excel → immer Append (manuelle Arbeit schützen)
         if os.path.exists(excel_path):
             append_mode = True
+        # Vor dem Anhängen festhalten, neue Zeilen verändern das Verhältnis
+        own_numbers = append_mode and check_numbering(excel_path)[0]
 
         mode_label = "Nachtrag (nur Excel)" if append_mode else "Nur Excel"
         _log(f"{mode_label} – gestartet: {date_from} bis {date_to}")
@@ -394,7 +396,7 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
                           include_text_path=INCLUDE_TEXT_PATH,
                           progress_fn=_s0_progress)
             _log(f"Excel gespeichert: {excel_filename}")
-        _filter_year(excel_path, year_label, date_to)
+        _filter_year(excel_path, year_label, date_to, own_numbers)
 
         with job_lock:
             job_status.update({
@@ -427,9 +429,9 @@ def _report_broken_links(excel_path):
         _log("Alle Links auf Belege im Jahresordner geprüft: in Ordnung.")
 
 
-def _filter_year(excel_path, year_label, date_to):
+def _filter_year(excel_path, year_label, date_to, own_numbers=False):
     """Blendet Belege anderer Jahre aus. Nicht bei Zeiträumen über mehrere Jahre."""
-    if str(date_to)[:4] != str(year_label):
+    if own_numbers or str(date_to)[:4] != str(year_label):
         return
     hidden = apply_year_filter(excel_path, year_label)
     if hidden:
@@ -451,6 +453,8 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
         # Harte Regel: existierende Excel → immer Append
         if os.path.exists(excel_path):
             append_mode = True
+        # Vor dem Anhängen festhalten, neue Zeilen verändern das Verhältnis
+        own_numbers = append_mode and check_numbering(excel_path)[0]
 
         mode_label = "Nachtrag" if append_mode else "Export"
         _log(f"{mode_label} gestartet: {date_from} bis {date_to}")
@@ -507,7 +511,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                                            hyperlink_mode=HYPERLINK_MODE)
                 if upgraded:
                     _log(f"{upgraded} alte Links auf relative Links umgestellt.")
-                _filter_year(excel_path, year_label, date_to)
+                _filter_year(excel_path, year_label, date_to, own_numbers)
                 _report_broken_links(excel_path)
                 with job_lock:
                     job_status.update({"done": final, "running": not final, "excel_path": excel_path,
@@ -558,7 +562,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                          hyperlink_mode=HYPERLINK_MODE,
                          include_text_path=INCLUDE_TEXT_PATH)
             _log(f"Excel gespeichert: {excel_filename}")
-        _filter_year(excel_path, year_label, date_to)
+        _filter_year(excel_path, year_label, date_to, own_numbers)
         _report_broken_links(excel_path)
 
         with job_lock:

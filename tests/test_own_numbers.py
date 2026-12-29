@@ -1,6 +1,7 @@
 """Excel-Dateien, deren Belege der Benutzer selbst nummeriert hat."""
 import os
 import sys
+from datetime import date
 
 import openpyxl
 import pytest
@@ -128,3 +129,46 @@ def test_start_needs_confirmation(client, excel, mode):
     assert started == [] and app_module.job_status["running"] is False
     assert http.post("/api/start", json={
         **BODY, "mode": mode, "confirm_own_numbers": True}).status_code == 200
+
+
+def test_own_number_and_same_title_are_not_enough(excel):
+    # Zeile 4 hat keine ID im PDF-Namen. Nummer und Titel passen, das Datum nicht.
+    other = _doc(4, "Ohne PDF-Nummer", "2025-04-01", asn=900)
+    assert _known(excel, other) == set()
+    assert get_docs_needing_ocr(str(excel), [other])[2] == [other]
+
+
+def test_many_new_rows_do_not_turn_the_filter_on(client, excel, tmp_path, monkeypatch):
+    monkeypatch.undo()
+    new = [_doc(i) for i in range(201, 211)]
+    _edit(excel, lambda ws: ws.cell(5, 2, date(2024, 5, 1)))
+    monkeypatch.setattr(app_module, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(app_module, "get_all_correspondents", dict)
+    monkeypatch.setattr(app_module, "enrich_documents_with_correspondents", lambda d, c: d)
+    monkeypatch.setattr(app_module, "enrich_documents_with_types", lambda d: d)
+    monkeypatch.setattr(app_module, "get_documents", lambda *a: DOCS + new)
+
+    def download(documents, folder, *a, **k):
+        names = {d["id"]: _make_pdf_filename(d) for d in documents}
+        for name in names.values():
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(b"%PDF-1.4\n%%EOF")
+        return names
+    monkeypatch.setattr(app_module, "download_pdfs", download)
+    app_module.run_stage1("2025-01-01", "2025-12-31", [], [], "2025")
+    assert app_module.job_status["error"] is None
+    ws = openpyxl.load_workbook(excel).active
+    assert ws.max_row == 4 + 4 + 10
+    assert not any(d.hidden for d in ws.row_dimensions.values())
+    assert check_numbering(str(excel))[0] is True
+    app_module.job_status.update(running=False, done=False)
+
+
+def test_filter_uses_the_state_before_appending(excel):
+    _edit(excel, lambda ws: [ws.cell(4 + i, 1, 100 + i) for i in (1, 2, 3)])
+    _edit(excel, lambda ws: ws.cell(5, 2, date(2024, 5, 1)))
+    before = excel.read_bytes()
+    app_module._filter_year(str(excel), "2025", "2025-12-31", own_numbers=True)
+    assert excel.read_bytes() == before
+    app_module._filter_year(str(excel), "2025", "2025-12-31")
+    assert openpyxl.load_workbook(excel).active.row_dimensions[5].hidden
