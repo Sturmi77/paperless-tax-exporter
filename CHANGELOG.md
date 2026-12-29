@@ -8,6 +8,7 @@ Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.0.0
 ## [Unveröffentlicht]
 
 ### Hinzugefügt
+- Pfadprüfung vor dem Export: Ausgabeordner, Schreibrechte, vorhandene Excel, `WINDOWS_UNC_PATH` und alle Beleg-Links. Unvollständige PDFs werden nicht übernommen, tote Links neu geladen
 - Tag „Kommevent“ ist vorausgewählt (`DEFAULT_TAGS`). Fehlt er in der Auswahl, warnt Schritt 1
 - Hinweise in Schritt 3 (`/api/excel-review`): fehlende Beträge, KI-Beträge ohne Cent und mögliche Doppelbelege mit Zeilennummer. Die Excel wird dabei nicht geändert
 - Vorschau vor dem Export (`/api/preview`): neue Belege, fehlende PDFs, fehlende Beträge oder Absender

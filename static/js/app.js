@@ -174,6 +174,7 @@ function setSubfolderValue(name) {
     label.classList.remove("has-value");
   }
   updateSubfolderPreview();
+  if (filtersReady) updateInfo();
 }
 
 // ---------------------------------------------------------------------------
@@ -730,10 +731,13 @@ function setExportPreview(text, isWarning = false) {
   $("export-preview").textContent = text;
   $("export-preview").classList.toggle("step-info-warn", isWarning);
   $("btn-both-label").textContent = "Belege holen";
+  $("path-warning").classList.add("hidden");
+  $("export-target").classList.add("hidden");
 }
 
 function schedulePreview() {
   if (!filtersReady) return;
+  $("start-msg").classList.add("hidden");
   setExportPreview("Suche Belege in Paperless…");
   previewTimer = setTimeout(loadPreview, 400);
 }
@@ -746,7 +750,7 @@ async function loadPreview() {
     const res = await fetch("/api/preview", {
       method:  "POST",
       headers: { "Content-Type": "application/json" },
-      body:    JSON.stringify(selection),
+      body:    JSON.stringify({ ...selection, subfolder: getSubfolder() }),
     });
     data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -756,6 +760,14 @@ async function loadPreview() {
   }
   if (seq !== previewSeq) return;
   setExportPreview(previewText(data, selection.year_label), data.found === 0);
+  const warnings = [...data.warnings];
+  if (data.broken_links) {
+    warnings.push(`${data.broken_links} ${data.broken_links === 1 ? "Link" : "Links"} in der Excel ${data.broken_links === 1 ? "führt" : "führen"} zu keinem PDF. „Belege holen“ lädt die fehlenden Belege dieser Auswahl neu.`);
+  }
+  $("path-warning").textContent = warnings.join(" ");
+  $("path-warning").classList.toggle("hidden", !warnings.length);
+  $("export-target").textContent = `Belege werden abgelegt in ${data.target}`;
+  $("export-target").classList.toggle("hidden", !data.target);
   if (data.new) {
     $("btn-both-label").textContent = data.new === 1
       ? "1 neuen Beleg holen" : `${data.new} neue Belege holen`;
@@ -1128,12 +1140,14 @@ async function pollStatus() {
         || (data.done ? null : "Der Export wurde unterbrochen. Bitte erneut starten.");
       bar.style.width      = "100%";
       bar.style.background = error ? "#e53e3e" : data.cancelled ? "#e69800" : "#2e7d32";
-      setProgressMsg(error || data.notice, error ? "error" : "info");
+      const hint = [data.warning, data.notice].filter(Boolean).join(" ");
+      setProgressMsg(error || hint, error || data.warning ? "error" : "info");
       $("download-area").style.display = "flex";
       $("download-excel-link").classList.toggle("hidden", !data.excel_path);
       const ct = $("progress-title");
       ct.textContent = error ? "Nicht abgeschlossen"
         : data.cancelled ? "Abgebrochen"
+        : data.warning ? "Fertig, bitte Links prüfen"
         : data.notice ? "Nichts Neues" : "Fertig";
       ct.dataset.phase = "done";
       return; // kein schedulePoll() mehr

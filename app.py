@@ -13,13 +13,14 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 from excel_export import create_excel, update_excel_with_ocr, \
                          append_to_excel, get_existing_doc_ids, get_docs_needing_ocr, \
-                         get_docs_missing_link, repair_links, make_download_copy, \
+                         get_docs_missing_link, repair_links, make_download_copy, get_docs_in_rows, \
                          apply_year_filter, mark_possible_duplicates, review_excel, \
                          read_invoices_for_matching, update_excel_with_bank_matches, \
                          prepare_stb_export, collect_missing_beleg_issues, \
                          plan_auto_beleg_numbers, apply_auto_beleg_numbers
 from pdf_export import download_pdfs
 from stb_package import build_package
+from path_check import check_links, check_target, windows_folder
 from llm_extract import extract_from_ocr, check_ollama_available
 from bank_csv import parse_bank_csv, csv_preview
 from matching_csv import match_invoices_to_bank
@@ -72,6 +73,7 @@ job_status = {
     "log":        [],
     "done":       False,
     "error":      None,
+    "warning":    None,       # Export fertig, aber etwas ist zu prüfen
     "notice":     None,       # Ergebnis ohne Fehler, z. B. nichts Neues gefunden
     "cancelled":  False,      # Issue #2
     "excel_path": None,
@@ -146,6 +148,7 @@ def _job_status_reset(stage, excel_path=None, keep_log=False):
     with job_lock:
         job_status.update({
             "log": job_status["log"] if keep_log else [],
+            "warning": job_status["warning"] if keep_log else None,
             "done": False, "error": None, "notice": None, "cancelled": False,
             "excel_path": excel_path, "doc_count": 0, "stage": stage,
             "s0_current": 0, "s0_total": 0, "s0_current_title": "",
@@ -395,6 +398,21 @@ def run_stage0(date_from, date_to, tag_ids, tag_names, year_label, date_field="c
             })
 
 
+def _report_broken_links(excel_path):
+    """Kontrolle nach dem Export: Zeigt jeder Link auf ein brauchbares PDF?"""
+    broken = check_links(excel_path, WINDOWS_UNC_PATH)
+    for item in broken:
+        _log(f"✗ Zeile {item['row']}: {item['reason']} ({item['path']})")
+    if broken:
+        rows = ", ".join(str(item["row"]) for item in broken[:10])
+        with job_lock:
+            job_status["warning"] = (
+                f"{len(broken)} Link(s) in der Excel führen zu keinem brauchbaren PDF: "
+                f"Zeile {rows}{' …' if len(broken) > 10 else ''}. Details stehen im Protokoll.")
+    else:
+        _log("Alle Links auf Belege im Jahresordner geprüft: in Ordnung.")
+
+
 def _filter_year(excel_path, year_label, date_to):
     """Blendet Belege anderer Jahre aus. Nicht bei Zeiträumen über mehrere Jahre."""
     if str(date_to)[:4] != str(year_label):
@@ -461,14 +479,22 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
             _log(f"{len(new_docs)} neue Belege werden hinzugefügt.")
             # Zeilen aus „Nur Excel“ oder nach fehlgeschlagenem Download haben keinen Link
             unlinked_docs = get_docs_missing_link(excel_path, docs)
+            broken_rows = {item["row"] for item in check_links(excel_path, WINDOWS_UNC_PATH)}
+            if broken_rows:
+                broken_docs = get_docs_in_rows(excel_path, docs, broken_rows)
+                _log(f"{len(broken_rows)} Links führen zu keinem brauchbaren PDF, "
+                     f"{len(broken_docs)} davon werden neu geladen.")
+                unlinked_docs = unlinked_docs + broken_docs
             if unlinked_docs:
-                _log(f"{len(unlinked_docs)} vorhandene Belege ohne Link – PDFs werden nachgeholt.")
+                _log(f"{len(unlinked_docs)} vorhandene Belege ohne gültigen Link – PDFs werden nachgeholt.")
             elif not new_docs:
                 _, upgraded = repair_links(excel_path, docs, {}, year_label,
+                                           unc_base=WINDOWS_UNC_PATH,
                                            hyperlink_mode=HYPERLINK_MODE)
                 if upgraded:
                     _log(f"{upgraded} alte Links auf relative Links umgestellt.")
                 _filter_year(excel_path, year_label, date_to)
+                _report_broken_links(excel_path)
                 with job_lock:
                     job_status.update({"done": final, "running": not final, "excel_path": excel_path,
                         "notice": "Alle gefundenen Belege stehen bereits in der Excel."
@@ -506,7 +532,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
             linked, upgraded = repair_links(
                 excel_path, docs, pdf_map, year_label, unc_base=WINDOWS_UNC_PATH,
                 subfolder=subfolder, hyperlink_mode=HYPERLINK_MODE,
-                include_text_path=INCLUDE_TEXT_PATH)
+                include_text_path=INCLUDE_TEXT_PATH, replace_rows=broken_rows)
             if linked:
                 _log(f"{linked} fehlende Links nachgetragen.")
             if upgraded:
@@ -519,6 +545,7 @@ def run_stage1(date_from, date_to, tag_ids, tag_names, year_label,
                          include_text_path=INCLUDE_TEXT_PATH)
             _log(f"Excel gespeichert: {excel_filename}")
         _filter_year(excel_path, year_label, date_to)
+        _report_broken_links(excel_path)
 
         with job_lock:
             job_status.update({
@@ -762,15 +789,24 @@ def api_preview():
         return jsonify({"error": "Bitte Datumsbereich angeben."}), 400
     try:
         year = _validate_year_label(data.get("year_label") or date_from[:4])
+        subfolder = _validate_subfolder(data.get("subfolder") or "")
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    errors, warnings = check_target(OUTPUT_DIR, year, subfolder, WINDOWS_UNC_PATH, HYPERLINK_MODE)
+    if errors:
+        return jsonify({"error": " ".join(errors)}), 400
     excel_path = os.path.join(OUTPUT_DIR, year, f"Rechnungsaufstellung_{year}.xlsx")
     try:
         docs = get_documents(date_from, date_to, data.get("tag_ids") or [],
                              data.get("date_field", "created"),
                              data.get("document_type_ids") or [])
         result = {"found": len(docs), "excel_exists": os.path.isfile(excel_path),
-                  "new": len(docs), "without_pdf": 0, "incomplete": 0}
+                  "new": len(docs), "without_pdf": 0, "incomplete": 0, "broken_links": 0,
+                  "warnings": warnings,
+                  "target": windows_folder(WINDOWS_UNC_PATH, year, subfolder)
+                            if WINDOWS_UNC_PATH else ""}
+        if result["excel_exists"]:
+            result["broken_links"] = len(check_links(excel_path, WINDOWS_UNC_PATH, full=False))
         if docs and result["excel_exists"]:
             new_docs, _count = _split_new_documents(excel_path, docs)
             # Für „Absender fehlt“ zählt nur, ob in Paperless einer hinterlegt ist
@@ -813,12 +849,18 @@ def api_start():
     if not date_from or not date_to:
         return jsonify({"error": "Bitte Datumsbereich angeben."}), 400
 
+    errors, _warnings = check_target(OUTPUT_DIR, year_label, subfolder, WINDOWS_UNC_PATH,
+                                     HYPERLINK_MODE, write_test=True)
+    if errors:
+        return jsonify({"error": "Export nicht gestartet, es wurde nichts geschrieben. "
+                                 + " ".join(errors)}), 400
+
     with job_lock:
         if job_status["running"]:
             return jsonify({"error": "Es läuft bereits ein Export."}), 409
         # stage sofort setzen, damit andere Fenster den neuen Lauf erkennen
         job_status.update({"running": True, "done": False, "log": [], "error": None,
-                           "notice": None, "stage": "stage1" if mode == "both" else mode})
+                           "notice": None, "warning": None, "stage": "stage1" if mode == "both" else mode})
 
     if mode == "stage0":
         thread = threading.Thread(

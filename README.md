@@ -178,6 +178,8 @@ Spalte J enthält echte, relative Hyperlinks (`Belege/datei.pdf`). Sie funktioni
 
 **Heruntergeladene Kopie:** „Excel herunterladen“ liefert eine Kopie, deren Links auf den vollen Pfad unter `WINDOWS_UNC_PATH` zeigen. Sie funktionieren an jedem Speicherort, solange die Freigabe erreichbar ist. Für die Weitergabe ist das „Paket für Steuerberater“ gedacht. Legt man die Kopie zurück in den Jahresordner, stellt der nächste Lauf mit PDF-Download die relativen Links wieder her.
 
+**Pfadprüfung:** Vor jedem Export werden Ausgabeordner, Schreibrechte, die vorhandene Excel und `WINDOWS_UNC_PATH` geprüft. Bei einem Fehler startet der Export nicht. Geladene PDFs werden nur übernommen, wenn sie vollständig sind. Links ohne brauchbares PDF werden neu geladen, soweit der Beleg zur Auswahl gehört. Was offen bleibt, steht nach dem Export mit Zeilennummer da.
+
 **Jahresfilter:** Nach jedem Export ist die Spalte „Re-Dat“ auf das Steuerjahr gefiltert, außer der Zeitraum umfasst mehrere Jahre oder es sind schon eigene Filter gesetzt. Andere Jahre sind nur ausgeblendet. Die Summe in H1 zählt die sichtbaren Zeilen.
 
 **Fehlende und alte Links:** Zeilen aus „Nur Excel“ erhalten ihren Link beim nächsten Lauf mit PDF-Download für denselben Zeitraum. Dabei werden auch alte Link-Formeln umgestellt.
